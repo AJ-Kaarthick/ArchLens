@@ -21,9 +21,18 @@ dotenv.config(); // fallback to current process env
 
 // Canonical and alias configuration resolution
 const geminiApiKey = process.env.GEMINI_API_KEY;
-const geminiModel = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+const geminiModel = (process.env.GEMINI_MODEL ?? '').trim() || 'gemini-3.8-flash';
 const geminiFallbackKey = process.env.GEMINI_FALLBACK_API_KEY;
+const geminiFallbackModel =
+  (process.env.GEMINI_FALLBACK_MODEL ?? '').trim() || 'gemini-3.6-flash';
 const geminiTertiaryKey = process.env.GEMINI_TERTIARY_API_KEY;
+const geminiTertiaryModel = (process.env.GEMINI_TERTIARY_MODEL ?? '').trim();
+const rawThinkingLevel = process.env.GEMINI_THINKING_LEVEL;
+const geminiThinkingLevel =
+  rawThinkingLevel === undefined ? 'LOW' : rawThinkingLevel.trim();
+const includeThinkingConfig =
+  geminiThinkingLevel.length > 0 &&
+  !['OFF', 'NONE'].includes(geminiThinkingLevel.toUpperCase());
 
 // Independent Fallback Provider Configuration (Canonical with supported aliases)
 const fallbackApiKey = process.env.AI_FALLBACK_API_KEY || process.env.OPENAI_API_KEY;
@@ -195,9 +204,13 @@ async function runModelAttempt(
         temperature: 0.2,
         maxOutputTokens: 2048,
         responseMimeType: 'application/json',
-        thinkingConfig: {
-          thinkingLevel: 'LOW' as any,
-        },
+        ...(includeThinkingConfig
+          ? {
+              thinkingConfig: {
+                thinkingLevel: geminiThinkingLevel as any,
+              },
+            }
+          : {}),
         abortSignal: abortController.signal,
         httpOptions: {
           retryOptions: { attempts: 1 },
@@ -273,9 +286,12 @@ function printConfigurationDiagnosis() {
 
   console.log('\n[Primary Provider: Google Gemini]');
   console.log(`  GEMINI_API_KEY:          ${geminiApiKey ? `[CONFIGURED, length=${geminiApiKey.length}]` : '[NOT SET]'}`);
-  console.log(`  GEMINI_MODEL:            ${process.env.GEMINI_MODEL || '[DEFAULT: gemini-3.8-flash]'}`);
+  console.log(`  GEMINI_MODEL:            ${process.env.GEMINI_MODEL || `[DEFAULT: ${geminiModel}]`}`);
   console.log(`  GEMINI_FALLBACK_API_KEY: ${geminiFallbackKey ? `[CONFIGURED, length=${geminiFallbackKey.length}]` : '[NOT SET]'}`);
+  console.log(`  GEMINI_FALLBACK_MODEL:   ${process.env.GEMINI_FALLBACK_MODEL || `[DEFAULT: ${geminiFallbackModel}]`}`);
   console.log(`  GEMINI_TERTIARY_API_KEY: ${geminiTertiaryKey ? `[CONFIGURED, length=${geminiTertiaryKey.length}]` : '[NOT SET]'}`);
+  console.log(`  GEMINI_TERTIARY_MODEL:   ${geminiTertiaryModel || '[NOT SET / OPTIONAL]'}`);
+  console.log(`  GEMINI_THINKING_LEVEL:   ${includeThinkingConfig ? geminiThinkingLevel : '[DISABLED]'}`);
 
   console.log('\n[Independent Fallback Provider: OpenAI-Compatible]');
   const hasFallbackKey = Boolean(fallbackApiKey);
@@ -382,7 +398,9 @@ async function runGeminiSmoke(): Promise<void> {
   console.log('-'.repeat(70));
 
   const client = new GoogleGenAI({ apiKey: geminiApiKey });
-  const models = ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash'];
+  const models = Array.from(
+    new Set([geminiModel, geminiFallbackModel, geminiTertiaryModel].filter(Boolean))
+  );
   const allResults: AttemptRecord[] = [];
   const modelSummaries: ModelSummary[] = [];
 

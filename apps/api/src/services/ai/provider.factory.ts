@@ -1,4 +1,22 @@
-import type { IAIProvider, ProviderLogger } from './provider.interface.js';
+import {
+  AITemporaryUnavailableError,
+  type AIExplanationRequest,
+  type AIExplanationResult,
+  type IAIProvider,
+  type ProviderLogger,
+} from './provider.interface.js';
+
+export class DisabledAIProvider implements IAIProvider {
+  readonly name = 'none';
+  readonly model = 'none';
+
+  async explain(_request: AIExplanationRequest): Promise<AIExplanationResult> {
+    throw new AITemporaryUnavailableError(
+      'AI explanations are disabled by server configuration.',
+      'Set AI_DISABLED=false and configure an AI provider to enable explanations.'
+    );
+  }
+}
 import { MockAIProvider } from './providers/mock.provider.js';
 import { GeminiAIProvider } from './providers/gemini.provider.js';
 import { OpenAICompatibleProvider } from './providers/openai-compatible.provider.js';
@@ -33,10 +51,12 @@ export interface ProviderFactoryOptions {
 
 export class AIProviderFactory {
   static isConfigured(): boolean {
-    if (process.env.AI_DISABLED === 'true' || process.env.AI_PROVIDER === 'none') {
+    const aiDisabled = process.env.AI_DISABLED?.trim().toLowerCase() === 'true';
+    const aiProvider = process.env.AI_PROVIDER?.trim().toLowerCase();
+    if (aiDisabled || aiProvider === 'none') {
       return false;
     }
-    if (process.env.AI_PROVIDER === 'mock') {
+    if (aiProvider === 'mock') {
       return true;
     }
     const hasGemini = Boolean(process.env.GEMINI_API_KEY);
@@ -49,7 +69,12 @@ export class AIProviderFactory {
   }
 
   static create(options: ProviderFactoryOptions = {}): IAIProvider {
-    const requestedType = options.providerType || process.env.AI_PROVIDER;
+    const aiDisabled = process.env.AI_DISABLED?.trim().toLowerCase() === 'true';
+    const requestedType = (options.providerType ?? process.env.AI_PROVIDER)?.trim().toLowerCase();
+
+    if (aiDisabled || requestedType === 'none') {
+      return new DisabledAIProvider();
+    }
 
     if (requestedType === 'mock') {
       return new MockAIProvider();
@@ -99,11 +124,11 @@ export class AIProviderFactory {
       const geminiProvider = new GeminiAIProvider({
         apiKey: geminiKey,
         model: options.model,
-        fallbackApiKey: options.fallbackApiKey || process.env.GEMINI_FALLBACK_API_KEY,
-        fallbackModel: options.fallbackModel || process.env.GEMINI_FALLBACK_MODEL,
-        tertiaryApiKey: options.tertiaryApiKey || process.env.GEMINI_TERTIARY_API_KEY,
-        tertiaryModel: options.tertiaryModel || process.env.GEMINI_TERTIARY_MODEL,
-        thinkingLevel: options.thinkingLevel || process.env.GEMINI_THINKING_LEVEL,
+        fallbackApiKey: options.fallbackApiKey ?? process.env.GEMINI_FALLBACK_API_KEY,
+        fallbackModel: options.fallbackModel ?? process.env.GEMINI_FALLBACK_MODEL,
+        tertiaryApiKey: options.tertiaryApiKey ?? process.env.GEMINI_TERTIARY_API_KEY,
+        tertiaryModel: options.tertiaryModel ?? process.env.GEMINI_TERTIARY_MODEL,
+        thinkingLevel: options.thinkingLevel ?? process.env.GEMINI_THINKING_LEVEL,
         totalBudgetMs: options.totalBudgetMs,
         perAttemptTimeoutMs: options.perAttemptTimeoutMs,
         maxRetries: options.maxRetries,
@@ -129,11 +154,11 @@ export class AIProviderFactory {
       const gemini = new GeminiAIProvider({
         apiKey: geminiKey,
         model: options.model,
-        fallbackApiKey: options.fallbackApiKey || process.env.GEMINI_FALLBACK_API_KEY,
-        fallbackModel: options.fallbackModel || process.env.GEMINI_FALLBACK_MODEL,
-        tertiaryApiKey: options.tertiaryApiKey || process.env.GEMINI_TERTIARY_API_KEY,
-        tertiaryModel: options.tertiaryModel || process.env.GEMINI_TERTIARY_MODEL,
-        thinkingLevel: options.thinkingLevel || process.env.GEMINI_THINKING_LEVEL,
+        fallbackApiKey: options.fallbackApiKey ?? process.env.GEMINI_FALLBACK_API_KEY,
+        fallbackModel: options.fallbackModel ?? process.env.GEMINI_FALLBACK_MODEL,
+        tertiaryApiKey: options.tertiaryApiKey ?? process.env.GEMINI_TERTIARY_API_KEY,
+        tertiaryModel: options.tertiaryModel ?? process.env.GEMINI_TERTIARY_MODEL,
+        thinkingLevel: options.thinkingLevel ?? process.env.GEMINI_THINKING_LEVEL,
         totalBudgetMs: options.totalBudgetMs,
         perAttemptTimeoutMs: options.perAttemptTimeoutMs,
         maxRetries: options.maxRetries,

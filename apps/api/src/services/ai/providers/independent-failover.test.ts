@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vites
 import http from 'node:http';
 import { AddressInfo } from 'node:net';
 import { ResilientFallbackProvider } from './resilient-fallback.provider.js';
+import { GeminiAIProvider } from './gemini.provider.js';
 import { OpenAICompatibleProvider } from './openai-compatible.provider.js';
 import { CircuitBreaker } from '../circuit-breaker.js';
 import {
@@ -452,5 +453,133 @@ describe('Independent AI Provider Failover (Deterministic)', () => {
 
     await expect(fallbackWithTimeout.explain(baseRequest)).rejects.toThrow(/timed out/i);
     expect(receivedRequests).toHaveLength(1);
+  });
+
+  it('trips Gemini breaker on 503 exhaustion across real GeminiAIProvider and fails fast to OpenAI mock', async () => {
+    const gemini = new GeminiAIProvider({
+      apiKey: 'gemini-test-key',
+      fallbackModel: 'gemini-3.6-flash',
+      maxRetries: 1,
+      initialBackoffMs: 0,
+      sleepFn: async () => {},
+    });
+
+    const generateContentSpy = vi.fn().mockRejectedValue(
+      Object.assign(new Error('503 Service Unavailable'), { status: 503 })
+    );
+    (gemini as any).client.models.generateContent = generateContentSpy;
+
+    requestHandler = (_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          id: 'chatcmpl-503-failover',
+          object: 'chat.completion',
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: 'assistant',
+                content: JSON.stringify(sampleExplanation),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+        })
+      );
+    };
+
+    const fallbackOpenAI = new OpenAICompatibleProvider({
+      apiKey: 'openai-fallback-key',
+      baseUrl: mockServerUrl,
+      model: 'gpt-4o-mini',
+      maxRetries: 0,
+    });
+
+    const geminiBreaker = new CircuitBreaker({ name: 'gemini', failureThreshold: 3 });
+    const resilient = new ResilientFallbackProvider([
+      { provider: gemini, breaker: geminiBreaker },
+      { provider: fallbackOpenAI, breaker: new CircuitBreaker({ name: 'openai-compatible' }) },
+    ]);
+
+    for (let i = 1; i <= 3; i++) {
+      const res = await resilient.explain(baseRequest);
+      expect(res.provider).toBe('openai-compatible');
+      expect(geminiBreaker.getStatus().consecutiveFailures).toBe(i);
+    }
+
+    // 4 calls per GeminiAIProvider invocation (2 on primary + 2 on fallback) * 3 requests = 12
+    expect(generateContentSpy).toHaveBeenCalledTimes(12);
+    expect(geminiBreaker.getState()).toBe('OPEN');
+
+    // 4th request must skip Gemini completely and hit OpenAI mock directly
+    const fourth = await resilient.explain(baseRequest);
+    expect(fourth.provider).toBe('openai-compatible');
+    expect(generateContentSpy).toHaveBeenCalledTimes(12);
+    expect(receivedRequests).toHaveLength(4);
+  });
+
+  it('trips Gemini breaker on 404 model_not_found across real GeminiAIProvider and fails fast to OpenAI mock', async () => {
+    const gemini = new GeminiAIProvider({
+      apiKey: 'gemini-test-key',
+      fallbackModel: 'gemini-3.6-flash',
+      maxRetries: 2,
+      initialBackoffMs: 0,
+      sleepFn: async () => {},
+    });
+
+    const generateContentSpy = vi.fn().mockRejectedValue(
+      Object.assign(new Error('404 Not Found: model is not found'), { status: 404 })
+    );
+    (gemini as any).client.models.generateContent = generateContentSpy;
+
+    requestHandler = (_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          id: 'chatcmpl-404-failover',
+          object: 'chat.completion',
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: 'assistant',
+                content: JSON.stringify(sampleExplanation),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+        })
+      );
+    };
+
+    const fallbackOpenAI = new OpenAICompatibleProvider({
+      apiKey: 'openai-fallback-key',
+      baseUrl: mockServerUrl,
+      model: 'gpt-4o-mini',
+      maxRetries: 0,
+    });
+
+    const geminiBreaker = new CircuitBreaker({ name: 'gemini', failureThreshold: 3 });
+    const resilient = new ResilientFallbackProvider([
+      { provider: gemini, breaker: geminiBreaker },
+      { provider: fallbackOpenAI, breaker: new CircuitBreaker({ name: 'openai-compatible' }) },
+    ]);
+
+    for (let i = 1; i <= 3; i++) {
+      const res = await resilient.explain(baseRequest);
+      expect(res.provider).toBe('openai-compatible');
+      expect(geminiBreaker.getStatus().consecutiveFailures).toBe(i);
+    }
+
+    // 1 attempt per distinct dead model (no same-tier retries on 404) * 3 requests = 6
+    expect(generateContentSpy).toHaveBeenCalledTimes(6);
+    expect(geminiBreaker.getState()).toBe('OPEN');
+
+    // 4th request must skip Gemini completely and hit OpenAI mock directly
+    const fourth = await resilient.explain(baseRequest);
+    expect(fourth.provider).toBe('openai-compatible');
+    expect(generateContentSpy).toHaveBeenCalledTimes(6);
+    expect(receivedRequests).toHaveLength(4);
   });
 });

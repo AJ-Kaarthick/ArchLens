@@ -120,7 +120,13 @@ export class ResilientFallbackProvider implements IAIProvider {
               err.message.toLowerCase().includes('deadline'))) ||
           (err as any)?.isTimeout === true;
 
-        const isTransient = isRateLimit || isUnavailable || isTimeout;
+        const isModelNotFound =
+          (err as any)?.isModelNotFound === true ||
+          (err as any)?.errorCategory === 'model_not_found' ||
+          (err as any)?.status === 404 ||
+          (err as any)?.statusCode === 404;
+
+        const isTransient = isRateLimit || isUnavailable || isTimeout || isModelNotFound;
 
         breaker.recordFailure(isTransient);
 

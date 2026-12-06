@@ -179,5 +179,29 @@ describe('Embedding Providers', () => {
       });
       expect(provider.name).toBe('mock-embedding');
     });
+
+    it('returns DisabledEmbeddingProvider when providerType is none or AI_DISABLED=true', () => {
+      const noneProvider = EmbeddingProviderFactory.create({
+        providerType: 'none',
+        geminiApiKey: 'test-key',
+      });
+      expect(noneProvider.name).toBe('none');
+
+      const oldDisabled = process.env.AI_DISABLED;
+      process.env.AI_DISABLED = 'true';
+      try {
+        const disabledProvider = EmbeddingProviderFactory.create({
+          geminiApiKey: 'test-key',
+        });
+        expect(disabledProvider.name).toBe('none');
+        expect(EmbeddingProviderFactory.isConfigured()).toBe(false);
+      } finally {
+        if (oldDisabled === undefined) {
+          delete process.env.AI_DISABLED;
+        } else {
+          process.env.AI_DISABLED = oldDisabled;
+        }
+      }
+    });
   });
 });
