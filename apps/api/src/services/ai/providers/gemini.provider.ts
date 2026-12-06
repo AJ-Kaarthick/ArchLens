@@ -28,6 +28,30 @@ export class GeminiTemporaryUnavailableError extends AITemporaryUnavailableError
   }
 }
 
+export class GeminiModelNotFoundError extends Error {
+  readonly status = 404;
+  readonly isRateLimit = false;
+  readonly isModelNotFound = true;
+  readonly errorCategory = 'model_not_found' as const;
+  readonly suggestedAction: string;
+
+  constructor(
+    message = 'Configured Gemini model was not found or has been retired.',
+    suggestedAction = 'Update GEMINI_MODEL or fallback model configuration to an active model.'
+  ) {
+    super(message);
+    this.name = 'GeminiModelNotFoundError';
+    this.suggestedAction = suggestedAction;
+  }
+}
+
+export function shouldIncludeThinkingConfig(thinkingLevel?: string): boolean {
+  const normalized = thinkingLevel?.trim();
+  if (!normalized) return false;
+  const upper = normalized.toUpperCase();
+  return upper !== 'OFF' && upper !== 'NONE';
+}
+
 /**
  * Strips sensitive keys from error messages or logs to prevent secret leakage.
  */
@@ -51,6 +75,7 @@ export type GeminiErrorCategory =
   | 'auth_or_permission'
   | 'quota_rate_limit'
   | 'service_unavailable'
+  | 'model_not_found'
   | 'client_cancellation'
   | 'timeout'
   | 'bad_request'
@@ -178,6 +203,16 @@ export function classifyGeminiError(err: unknown): GeminiErrorCategory {
     return 'service_unavailable';
   }
 
+  // 5b. Model not found / retired (404, NOT_FOUND)
+  if (
+    status === 404 ||
+    code === 'NOT_FOUND' ||
+    msg.includes('is not found') ||
+    msg.includes('not_found')
+  ) {
+    return 'model_not_found';
+  }
+
   // 6. Safety & content policy blocks
   if (
     msg.includes('safety') ||
@@ -258,6 +293,13 @@ export function isRateLimitError(err: unknown): boolean {
   return classifyGeminiError(err) === 'quota_rate_limit';
 }
 
+/**
+ * Returns true when an error indicates the requested model was not found (404 / NOT_FOUND).
+ */
+export function isModelNotFoundError(err: unknown): boolean {
+  return classifyGeminiError(err) === 'model_not_found';
+}
+
 export interface GeminiAIProviderOptions {
   apiKey?: string;
   model?: string;
@@ -303,30 +345,45 @@ export class GeminiAIProvider implements IAIProvider {
       throw new Error('GEMINI_API_KEY is required for GeminiAIProvider');
     }
     this.primaryApiKey = apiKey;
-    this.model = options.model || process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+    this.model = (options.model ?? process.env.GEMINI_MODEL ?? '').trim() || 'gemini-3.8-flash';
     this.client = new GoogleGenAI({ apiKey });
 
-    // Fallback model & API key configuration (first fallback: 3.7-flash)
-    const fallbackKey = options.fallbackApiKey || process.env.GEMINI_FALLBACK_API_KEY;
+    // Fallback model & API key configuration (defaults to gemini-3.6-flash when enabled)
+    const rawFallbackModel = options.fallbackModel ?? process.env.GEMINI_FALLBACK_MODEL;
+    const configuredFallbackModel = rawFallbackModel?.trim();
+    const fallbackKey =
+      options.fallbackApiKey?.trim() || process.env.GEMINI_FALLBACK_API_KEY?.trim();
     this.fallbackApiKey = fallbackKey;
-    this.fallbackModel =
-      options.fallbackModel || process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.7-flash';
+    this.fallbackModel = configuredFallbackModel || 'gemini-3.6-flash';
     if (fallbackKey) {
       this.fallbackClient = new GoogleGenAI({ apiKey: fallbackKey });
+    } else if (configuredFallbackModel && configuredFallbackModel !== this.model) {
+      this.fallbackClient = this.client;
     }
 
-    // Tertiary fallback is disabled by default to prevent probing multiple dead models.
-    // Retains at most one fallback model (gemini-3.7-flash) before failing to independent provider.
-    const tertiaryKey = options.tertiaryApiKey || process.env.GEMINI_TERTIARY_API_KEY;
+    // Optional third-tier fallback; disabled/blank by default unless GEMINI_TERTIARY_MODEL is configured
+    const rawTertiaryModel = options.tertiaryModel ?? process.env.GEMINI_TERTIARY_MODEL;
+    const configuredTertiaryModel = rawTertiaryModel?.trim() || '';
+    const tertiaryKey =
+      options.tertiaryApiKey?.trim() || process.env.GEMINI_TERTIARY_API_KEY?.trim();
     this.tertiaryApiKey = tertiaryKey;
-    this.tertiaryModel =
-      options.tertiaryModel || process.env.GEMINI_TERTIARY_MODEL || 'gemini-3.6-flash';
-    if (tertiaryKey) {
-      this.tertiaryClient = new GoogleGenAI({ apiKey: tertiaryKey });
+    this.tertiaryModel = configuredTertiaryModel;
+    if (configuredTertiaryModel) {
+      const activeFallbackModel = this.fallbackClient ? this.fallbackModel : this.model;
+      const isDistinctFromPreceding =
+        configuredTertiaryModel !== this.model &&
+        configuredTertiaryModel !== activeFallbackModel;
+      if (tertiaryKey) {
+        this.tertiaryClient = new GoogleGenAI({ apiKey: tertiaryKey });
+      } else if (isDistinctFromPreceding) {
+        this.tertiaryClient = this.client;
+      }
     }
 
-    // Thinking configuration for Gemini 3.x (defaults to 'LOW' for fast, grounded JSON synthesis)
-    this.thinkingLevel = options.thinkingLevel || process.env.GEMINI_THINKING_LEVEL || 'LOW';
+    // Thinking configuration (defaults to 'LOW'; empty, 'OFF', or 'NONE' omits thinkingConfig)
+    const configuredThinking = options.thinkingLevel ?? process.env.GEMINI_THINKING_LEVEL;
+    this.thinkingLevel =
+      configuredThinking === undefined ? 'LOW' : configuredThinking.trim();
 
     // Bounded latency budget & exponential backoff configuration
     this.totalBudgetMs = options.totalBudgetMs ?? 18000;
@@ -408,8 +465,14 @@ export class GeminiAIProvider implements IAIProvider {
       });
     }
 
+    const deadModels = new Set<string>();
+
     for (let tIndex = 0; tIndex < tiers.length; tIndex++) {
       const tier = tiers[tIndex];
+      if (deadModels.has(tier.model)) {
+        continue;
+      }
+
       const maxAttempts = tier.maxRetries + 1;
 
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -447,6 +510,12 @@ export class GeminiAIProvider implements IAIProvider {
           }
 
           errors.push({ tier: tier.name, model: tier.model, error: err });
+
+          // Retired / missing model (404): do not retry same dead model; advance to next distinct model tier
+          if (isModelNotFoundError(err)) {
+            deadModels.add(tier.model);
+            break;
+          }
 
           // Non-transient errors (400, 401, 403, safety filters) must fail immediately without retries or fallback
           if (isNonTransientError(err) || !isTransientError(err)) {
@@ -486,7 +555,21 @@ export class GeminiAIProvider implements IAIProvider {
       );
     }
 
-    const attemptedModels = tiers.map((t) => t.model).join(', ');
+    const attemptedModels = Array.from(new Set(errors.map((e) => e.model))).join(', ') ||
+      tiers.map((t) => t.model).join(', ');
+
+    const allModelNotFound =
+      errors.length > 0 && errors.every((e) => isModelNotFoundError(e.error));
+
+    if (allModelNotFound) {
+      throw new GeminiModelNotFoundError(
+        this.sanitize(
+          `Configured Gemini model(s) not found (${attemptedModels}): ` +
+            (lastError instanceof Error ? lastError.message : String(lastError))
+        )
+      );
+    }
+
     throw new GeminiTemporaryUnavailableError(
       this.sanitize(
         `Gemini AI service temporarily unavailable after attempts across models (${attemptedModels}): ` +
@@ -532,6 +615,7 @@ export class GeminiAIProvider implements IAIProvider {
 
     const executionPromise = (async () => {
       try {
+        const includeThinking = shouldIncludeThinkingConfig(this.thinkingLevel);
         const response = await client.models.generateContent({
           model,
           contents: context,
@@ -539,9 +623,13 @@ export class GeminiAIProvider implements IAIProvider {
             temperature: 0.2,
             maxOutputTokens: 2048,
             responseMimeType: 'application/json',
-            thinkingConfig: {
-              thinkingLevel: this.thinkingLevel as any,
-            },
+            ...(includeThinking
+              ? {
+                  thinkingConfig: {
+                    thinkingLevel: this.thinkingLevel as any,
+                  },
+                }
+              : {}),
             abortSignal: abortController.signal,
             httpOptions: {
               retryOptions: { attempts: 1 },

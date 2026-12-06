@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import Fastify from 'fastify';
 import { ServerCapabilitiesSchema } from '@archlens/shared';
 import { createCapabilitiesRoutes } from './capabilities.routes.js';
+import { AIProviderFactory } from '../services/ai/provider.factory.js';
+import { EmbeddingProviderFactory } from '../services/ai/embeddings/embedding-provider.factory.js';
 
 describe('Capabilities Routes', () => {
   const originalEnv = { ...process.env };
@@ -86,5 +88,54 @@ describe('Capabilities Routes', () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.execution).toBe(false);
+  });
+
+  it('reports ai: false and semanticIndex: false and returns disabled providers when AI_DISABLED=true', async () => {
+    process.env.GEMINI_API_KEY = 'fake-gemini-key';
+    process.env.AI_FALLBACK_API_KEY = 'fake-openai-key';
+    process.env.AI_DISABLED = 'true';
+
+    const app = Fastify();
+    await app.register(createCapabilitiesRoutes());
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/capabilities',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ ai: false, semanticIndex: false });
+
+    const aiProvider = AIProviderFactory.create();
+    const embeddingProvider = EmbeddingProviderFactory.create();
+    expect(aiProvider.name).toBe('none');
+    expect(embeddingProvider.name).toBe('none');
+  });
+
+  it('honors AI_PROVIDER=none and EMBEDDING_PROVIDER=none even when keys are configured', async () => {
+    process.env.GEMINI_API_KEY = 'fake-gemini-key';
+    process.env.AI_FALLBACK_API_KEY = 'fake-openai-key';
+    process.env.AI_PROVIDER = 'none';
+    process.env.EMBEDDING_PROVIDER = 'none';
+
+    const app = Fastify();
+    await app.register(createCapabilitiesRoutes());
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/capabilities',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ ai: false, semanticIndex: false });
+
+    const aiProvider = AIProviderFactory.create();
+    const embeddingProvider = EmbeddingProviderFactory.create();
+    expect(aiProvider.name).toBe('none');
+    expect(embeddingProvider.name).toBe('none');
+    await expect(
+      aiProvider.explain({ topic: 'overview', context: 'c', repoName: 'owner/repo' })
+    ).rejects.toThrow(/disabled/i);
+    await expect(embeddingProvider.embedQuery('test')).rejects.toThrow(/disabled/i);
   });
 });

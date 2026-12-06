@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import type { ServerCapabilities } from '@archlens/shared';
 import { AIProviderFactory } from '../services/ai/provider.factory.js';
+import { EmbeddingProviderFactory } from '../services/ai/embeddings/embedding-provider.factory.js';
 import { isUnsafeDevSandboxEnabled } from '../services/sandbox/policy.js';
 
 export function createCapabilitiesRoutes(options?: {
@@ -16,7 +17,7 @@ export function createCapabilitiesRoutes(options?: {
       const capabilities: ServerCapabilities = {
         ai: AIProviderFactory.isConfigured(),
         execution: isSandboxActive,
-        semanticIndex: Boolean(process.env.GEMINI_API_KEY),
+        semanticIndex: EmbeddingProviderFactory.isConfigured(),
       };
 
       return reply.status(200).send(capabilities);

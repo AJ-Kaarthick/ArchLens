@@ -3,10 +3,12 @@ import {
   GeminiAIProvider,
   GeminiRateLimitError,
   GeminiTemporaryUnavailableError,
+  GeminiModelNotFoundError,
   redactSecrets,
   isNonTransientError,
   isTransientError,
   isRateLimitError,
+  isModelNotFoundError,
   extractErrorStatus,
   classifyGeminiError,
 } from './gemini.provider.js';
@@ -59,11 +61,11 @@ describe('GeminiAIProvider', () => {
     }
   });
 
-  it('defaults to gemini-3.8-flash and allows model override', () => {
+  it('defaults to gemini-3.8-flash, fallback gemini-3.6-flash, blank tertiary, and allows overrides', () => {
     const defaultProvider = new GeminiAIProvider({ apiKey: 'test-fake-key' });
     expect(defaultProvider.model).toBe('gemini-3.8-flash');
-    expect(defaultProvider.fallbackModel).toBe('gemini-3.7-flash');
-    expect(defaultProvider.tertiaryModel).toBe('gemini-3.6-flash');
+    expect(defaultProvider.fallbackModel).toBe('gemini-3.6-flash');
+    expect(defaultProvider.tertiaryModel).toBe('');
     expect(defaultProvider.thinkingLevel).toBe('LOW');
     expect(defaultProvider.hasFallback).toBe(false);
     expect(defaultProvider.hasTertiary).toBe(false);
@@ -144,7 +146,7 @@ describe('GeminiAIProvider', () => {
     expect(fallbackClient.models.generateContent).not.toHaveBeenCalled();
   });
 
-  it('transient failure on primary after exhausted retries triggers successful fallback on 3.7', async () => {
+  it('transient failure on primary after exhausted retries triggers successful fallback on 3.6', async () => {
     const sleepMock = vi.fn().mockResolvedValue(undefined);
     const provider = new GeminiAIProvider({
       apiKey: 'primary-key-12345',
@@ -161,11 +163,11 @@ describe('GeminiAIProvider', () => {
       new Error('503 Service Unavailable: High load on cluster')
     );
 
-    // Fallback succeeds with 3.7
+    // Fallback succeeds with 3.6
     fallbackClient.models.generateContent.mockResolvedValueOnce({
       text: JSON.stringify({
         ...sampleOutput,
-        summary: 'Fallback generated summary from 3.7',
+        summary: 'Fallback generated summary from 3.6',
       }),
     });
 
@@ -175,22 +177,23 @@ describe('GeminiAIProvider', () => {
       context: 'grounded context',
     });
 
-    expect(result.summary).toBe('Fallback generated summary from 3.7');
+    expect(result.summary).toBe('Fallback generated summary from 3.6');
     expect(result.provider).toBe('gemini');
-    expect(result.model).toBe('gemini-3.7-flash');
+    expect(result.model).toBe('gemini-3.6-flash');
     expect(primaryClient.models.generateContent).toHaveBeenCalledTimes(3);
     expect(fallbackClient.models.generateContent).toHaveBeenCalledTimes(1);
     expect(fallbackClient.models.generateContent).toHaveBeenCalledWith(
-      expect.objectContaining({ model: 'gemini-3.7-flash' })
+      expect.objectContaining({ model: 'gemini-3.6-flash' })
     );
   });
 
-  it('transient failure on primary and fallback triggers successful tertiary fallback on 3.6', async () => {
+  it('transient failure on primary and fallback triggers successful configured tertiary fallback', async () => {
     const sleepMock = vi.fn().mockResolvedValue(undefined);
     const provider = new GeminiAIProvider({
       apiKey: 'primary-key-12345',
       fallbackApiKey: 'fallback-key-67890',
       tertiaryApiKey: 'tertiary-key-11223',
+      tertiaryModel: 'gemini-2.5-flash',
       maxRetries: 1,
       initialBackoffMs: 0,
       sleepFn: sleepMock,
@@ -208,7 +211,7 @@ describe('GeminiAIProvider', () => {
     tertiaryClient.models.generateContent.mockResolvedValueOnce({
       text: JSON.stringify({
         ...sampleOutput,
-        summary: 'Saved by tertiary gemini-3.6-flash',
+        summary: 'Saved by tertiary gemini-2.5-flash',
       }),
     });
 
@@ -218,14 +221,14 @@ describe('GeminiAIProvider', () => {
       context: 'grounded context',
     });
 
-    expect(result.summary).toBe('Saved by tertiary gemini-3.6-flash');
+    expect(result.summary).toBe('Saved by tertiary gemini-2.5-flash');
     expect(result.provider).toBe('gemini');
-    expect(result.model).toBe('gemini-3.6-flash');
+    expect(result.model).toBe('gemini-2.5-flash');
     expect(primaryClient.models.generateContent).toHaveBeenCalledTimes(2);
     expect(fallbackClient.models.generateContent).toHaveBeenCalledTimes(2);
     expect(tertiaryClient.models.generateContent).toHaveBeenCalledTimes(1);
     expect(tertiaryClient.models.generateContent).toHaveBeenCalledWith(
-      expect.objectContaining({ model: 'gemini-3.6-flash' })
+      expect.objectContaining({ model: 'gemini-2.5-flash' })
     );
   });
 
@@ -337,7 +340,7 @@ describe('GeminiAIProvider', () => {
     });
 
     expect(result.summary).toBe('Saved by secondary project quota');
-    expect(result.model).toBe('gemini-3.7-flash');
+    expect(result.model).toBe('gemini-3.6-flash');
     expect(primaryClient.models.generateContent).toHaveBeenCalledTimes(2);
     expect(fallbackClient.models.generateContent).toHaveBeenCalledTimes(1);
   });
@@ -410,6 +413,7 @@ describe('GeminiAIProvider', () => {
       apiKey: secretPrimaryKey,
       fallbackApiKey: secretFallbackKey,
       tertiaryApiKey: secretTertiaryKey,
+      tertiaryModel: 'gemini-2.5-flash',
       maxRetries: 0,
       initialBackoffMs: 0,
     });
@@ -676,6 +680,129 @@ describe('GeminiAIProvider', () => {
       it('correctly classifies malformed JSON responses as malformed_response', () => {
         expect(classifyGeminiError(new Error('Failed to parse Gemini output as JSON: { broken ...'))).toBe('malformed_response');
         expect(classifyGeminiError(new Error('Gemini API returned an empty response'))).toBe('malformed_response');
+      });
+
+      it('correctly classifies HTTP 404 and NOT_FOUND as model_not_found', () => {
+        expect(classifyGeminiError({ status: 404, message: 'Not Found' })).toBe('model_not_found');
+        expect(classifyGeminiError({ code: 'NOT_FOUND', message: 'Model retired' })).toBe('model_not_found');
+        expect(
+          classifyGeminiError(new Error('models/gemini-3.7-flash is not found for API version v1beta'))
+        ).toBe('model_not_found');
+        expect(isModelNotFoundError({ status: 404 })).toBe(true);
+      });
+    });
+
+    describe('404 model_not_found fallback, single-key reuse, and thinkingConfig controls', () => {
+      it('advances to next distinct model tier on 404 without retrying dead model', async () => {
+        const sleepMock = vi.fn();
+        const provider = new GeminiAIProvider({
+          apiKey: 'primary-key-12345',
+          fallbackModel: 'gemini-3.6-flash',
+          maxRetries: 2,
+          sleepFn: sleepMock,
+        });
+
+        // Single-key reuse means only 1 GoogleGenAI client instance was constructed
+        expect(mockInstances).toHaveLength(1);
+        expect(provider.hasFallback).toBe(true);
+
+        const client = mockInstances[0];
+        client.models.generateContent
+          .mockRejectedValueOnce(
+            Object.assign(new Error('404 Not Found: models/gemini-3.8-flash is not found'), {
+              status: 404,
+            })
+          )
+          .mockResolvedValueOnce({
+            text: JSON.stringify({
+              ...sampleOutput,
+              summary: 'Recovered via single-key fallback model',
+            }),
+          });
+
+        const result = await provider.explain({
+          topic: 'overview',
+          repoName: 'test/repo',
+          context: 'grounded context',
+        });
+
+        expect(result.summary).toBe('Recovered via single-key fallback model');
+        expect(result.model).toBe('gemini-3.6-flash');
+        expect(sleepMock).not.toHaveBeenCalled();
+        expect(client.models.generateContent).toHaveBeenCalledTimes(2);
+        expect(client.models.generateContent).toHaveBeenNthCalledWith(
+          1,
+          expect.objectContaining({ model: 'gemini-3.8-flash' })
+        );
+        expect(client.models.generateContent).toHaveBeenNthCalledWith(
+          2,
+          expect.objectContaining({ model: 'gemini-3.6-flash' })
+        );
+      });
+
+      it('throws GeminiModelNotFoundError when all configured Gemini model tiers return 404', async () => {
+        const sleepMock = vi.fn();
+        const provider = new GeminiAIProvider({
+          apiKey: 'primary-key-12345',
+          fallbackModel: 'gemini-3.6-flash',
+          tertiaryModel: 'gemini-2.5-flash',
+          maxRetries: 2,
+          sleepFn: sleepMock,
+        });
+
+        expect(mockInstances).toHaveLength(1);
+        expect(provider.hasFallback).toBe(true);
+        expect(provider.hasTertiary).toBe(true);
+
+        const client = mockInstances[0];
+        client.models.generateContent.mockRejectedValue(
+          Object.assign(new Error('NOT_FOUND: model does not exist'), { status: 404 })
+        );
+
+        await expect(
+          provider.explain({
+            topic: 'overview',
+            repoName: 'test/repo',
+            context: 'grounded context',
+          })
+        ).rejects.toThrow(GeminiModelNotFoundError);
+
+        // 1 attempt per distinct model (primary + fallback + tertiary), zero retries
+        expect(client.models.generateContent).toHaveBeenCalledTimes(3);
+        expect(sleepMock).not.toHaveBeenCalled();
+      });
+
+      it('does not create redundant single-key fallback when fallbackModel matches primary model', () => {
+        const provider = new GeminiAIProvider({
+          apiKey: 'primary-key-12345',
+          model: 'gemini-3.8-flash',
+          fallbackModel: 'gemini-3.8-flash',
+        });
+
+        expect(provider.hasFallback).toBe(false);
+        expect(mockInstances).toHaveLength(1);
+      });
+
+      it('omits thinkingConfig when thinkingLevel is OFF, NONE, or empty string', async () => {
+        for (const level of ['OFF', 'off', 'NONE', 'none', '']) {
+          mockInstances.length = 0;
+          const provider = new GeminiAIProvider({
+            apiKey: 'test-fake-key',
+            thinkingLevel: level,
+          });
+          mockInstances[0].models.generateContent.mockResolvedValueOnce({
+            text: JSON.stringify(sampleOutput),
+          });
+
+          await provider.explain({
+            topic: 'overview',
+            repoName: 'test/repo',
+            context: 'grounded context',
+          });
+
+          const callArg = mockInstances[0].models.generateContent.mock.calls[0][0];
+          expect(callArg.config.thinkingConfig).toBeUndefined();
+        }
       });
     });
 
