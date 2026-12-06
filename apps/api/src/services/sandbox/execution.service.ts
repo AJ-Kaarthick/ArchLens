@@ -161,7 +161,8 @@ export class ExecutionService {
         owner,
         repo,
         entrypoint,
-        analysis.commitSha || undefined
+        analysis.commitSha || undefined,
+        { mode: 'full' }
       );
         files.push({
           path: entrypoint,
@@ -187,7 +188,8 @@ export class ExecutionService {
                 owner,
                 repo,
                 asset.path,
-                analysis.commitSha || undefined
+                analysis.commitSha || undefined,
+                { mode: 'full' }
               );
               files.push({
                 path: asset.path,

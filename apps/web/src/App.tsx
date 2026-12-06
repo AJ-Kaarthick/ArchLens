@@ -3,8 +3,9 @@ import {
   ARCHLENS_VERSION,
   type AnalysisResult,
   type LandmarkContent,
+  type LandmarkSelection,
+  type ReadingGuidanceItem,
   type ApiError,
-  type LandmarkInfo,
   type FileTreeItem,
   type ServerCapabilities,
 } from '@archlens/shared';
@@ -26,6 +27,11 @@ import {
   type TabId,
   type ParsedRoute,
 } from './utils/router.ts';
+import {
+  LandmarkSessionCache,
+  computeExcerptStartLine,
+  getReadingNavigationState,
+} from './utils/landmarkCache.ts';
 import {
   Layers,
   Cpu,
@@ -78,10 +84,19 @@ export function App() {
   });
 
   const [landmarkContent, setLandmarkContent] = useState<LandmarkContent | null>(null);
+  const [landmarkSelection, setLandmarkSelection] = useState<LandmarkSelection | null>(null);
+  const [landmarkError, setLandmarkError] = useState<ApiError | null>(null);
   const [loadingLandmark, setLoadingLandmark] = useState(false);
 
   // Track currently loaded repository key (lowercase "owner/repo")
   const loadedRepoKeyRef = useRef<string | null>(null);
+  const landmarkCacheRef = useRef(new LandmarkSessionCache());
+
+  // Automatically invalidate landmark session cache when analyzed repository or commit SHA changes
+  useEffect(() => {
+    const fullName = analysis ? `${analysis.repository.owner}/${analysis.repository.name}` : null;
+    landmarkCacheRef.current.syncScope(fullName, analysis?.commitSha ?? null);
+  }, [analysis]);
 
   // Fetch server capabilities on mount
   useEffect(() => {
@@ -280,41 +295,141 @@ export function App() {
     }
   };
 
-  const handleFetchLandmark = async (path: string) => {
+  const handleFetchLandmark = async (
+    target: string | LandmarkSelection,
+    options?: { mode?: 'excerpt' | 'full'; startLine?: number }
+  ) => {
     if (!analysis) return;
+
+    const selection: LandmarkSelection =
+      typeof target === 'string'
+        ? { path: target, name: target.split('/').pop() || target }
+        : target;
+
+    const mode = options?.mode ?? 'excerpt';
+    const startLine =
+      options?.startLine ??
+      (mode === 'excerpt'
+        ? computeExcerptStartLine(selection.highlightStartLine, selection.highlightEndLine)
+        : 1);
+
+    const repoFullName = `${analysis.repository.owner}/${analysis.repository.name}`;
+    landmarkCacheRef.current.syncScope(repoFullName, analysis.commitSha);
+    const cacheKey = LandmarkSessionCache.buildKey(
+      analysis.commitSha,
+      selection.path,
+      mode,
+      startLine
+    );
+
+    setLandmarkSelection(selection);
+    setLandmarkError(null);
+
+    const cached = landmarkCacheRef.current.get(cacheKey);
+    if (cached) {
+      setLandmarkContent(cached);
+      return;
+    }
+
     setLoadingLandmark(true);
     try {
+      const params = new URLSearchParams({
+        path: selection.path,
+        mode,
+        startLine: String(startLine),
+      });
+      if (analysis.commitSha) {
+        params.set('ref', analysis.commitSha);
+      }
+
       const res = await fetch(
-        `/api/repositories/${analysis.repository.owner}/${analysis.repository.name}/landmark-content?path=${encodeURIComponent(
-          path
-        )}`
+        `/api/repositories/${encodeURIComponent(analysis.repository.owner)}/${encodeURIComponent(
+          analysis.repository.name
+        )}/landmark-content?${params.toString()}`
       );
       if (!res.ok) {
-        throw new Error('Failed to load file content.');
+        let parsedError: ApiError = {
+          error: 'ContentFetchError',
+          message: `Unable to load file content (HTTP ${res.status}).`,
+          isRateLimit: res.status === 429,
+          suggestedAction: null,
+        };
+        try {
+          const errBody = (await res.json()) as Partial<ApiError>;
+          if (errBody && errBody.message) {
+            parsedError = {
+              error: errBody.error || parsedError.error,
+              message: errBody.message,
+              isRateLimit: Boolean(errBody.isRateLimit),
+              suggestedAction: errBody.suggestedAction ?? null,
+            };
+          }
+        } catch {
+          // Retain HTTP status fallback message
+        }
+        setLandmarkContent(null);
+        setLandmarkError(parsedError);
+        return;
       }
+
       const data: LandmarkContent = await res.json();
+      landmarkCacheRef.current.set(cacheKey, data);
       setLandmarkContent(data);
     } catch {
-      setLandmarkContent({
-        path,
-        name: path.split('/').pop() || 'file',
-        size: 0,
-        content: 'Error: Unable to fetch content for this file.',
-        encoding: 'utf-8',
-        isTruncated: false,
+      setLandmarkContent(null);
+      setLandmarkError({
+        error: 'NetworkError',
+        message: 'Network error while fetching landmark content from the API.',
+        isRateLimit: false,
+        suggestedAction: 'Check that the backend API is reachable and try again.',
       });
     } finally {
       setLoadingLandmark(false);
     }
   };
 
-  const handleSelectLandmarkInfo = (lm: LandmarkInfo) => {
-    handleFetchLandmark(lm.path);
+  const handleSelectLandmarkInfo = (lm: LandmarkSelection) => {
+    handleFetchLandmark(lm);
   };
 
   const handleSelectTreeItem = (item: FileTreeItem) => {
-    handleFetchLandmark(item.path);
+    handleFetchLandmark({ path: item.path, name: item.name });
   };
+
+  const handleNavigateReadingStep = (item: ReadingGuidanceItem) => {
+    handleFetchLandmark({
+      path: item.path,
+      name: item.name,
+      type:
+        item.role === 'overview'
+          ? 'doc'
+          : item.role === 'root-manifest'
+          ? 'manifest'
+          : item.role === 'entrypoint'
+          ? 'entry'
+          : 'config',
+      description: item.rationale,
+      step: item.step,
+      role: item.role,
+      rationale: item.rationale,
+      evidence: item.evidence,
+      evidenceSource: item.evidenceSource,
+    });
+  };
+
+  const handleLoadFullLandmark = () => {
+    if (!landmarkSelection) return;
+    handleFetchLandmark(landmarkSelection, { mode: 'full', startLine: 1 });
+  };
+
+  const readingNav =
+    landmarkSelection?.step !== undefined
+      ? getReadingNavigationState(
+          analysis?.architecture.readingGuidance,
+          landmarkSelection.path,
+          landmarkSelection.step
+        )
+      : null;
 
   const handleResetAnalysis = () => {
     setAnalysis(null);
@@ -823,7 +938,7 @@ export function App() {
                 <div role="tabpanel" id="panel-search" aria-labelledby="tab-search" tabIndex={0}>
                   <SemanticSearchView
                     repository={analysis.repository}
-                    onSelectFile={(path) => handleFetchLandmark(path)}
+                    onSelectFile={(selection) => handleFetchLandmark(selection)}
                   />
                 </div>
               )}
@@ -859,8 +974,18 @@ export function App() {
       {/* Landmark Viewer Modal */}
       <LandmarkViewer
         content={landmarkContent}
+        selection={landmarkSelection}
         loading={loadingLandmark}
-        onClose={() => setLandmarkContent(null)}
+        error={landmarkError}
+        pinnedRef={analysis?.commitSha ?? null}
+        readingNav={readingNav}
+        onNavigateStep={handleNavigateReadingStep}
+        onLoadFullFile={handleLoadFullLandmark}
+        onClose={() => {
+          setLandmarkContent(null);
+          setLandmarkSelection(null);
+          setLandmarkError(null);
+        }}
       />
     </div>
   );
