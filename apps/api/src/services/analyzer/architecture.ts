@@ -8,13 +8,81 @@ import type {
 import type { RawGitTreeItem } from '../github.service.js';
 import { detectLandmark } from './categorizer.js';
 
+const PACKAGE_MANIFEST_NAMES = new Set([
+  'package.json',
+  'Cargo.toml',
+  'go.mod',
+  'pyproject.toml',
+  'setup.py',
+  'requirements.txt',
+]);
+
+const HARD_EXCLUDED_DIR_REGEX =
+  /(^|\/)(node_modules|test|tests|__tests__|fixture|fixtures|__fixtures__|__mocks__|mocks|dist|build|\.next|\.turbo|vendor|target|__pycache__|\.venv|venv|benchmarks?)(\/|$)/i;
+
+const TEST_FILE_SUFFIX_REGEX =
+  /\.(test|spec)\.[a-zA-Z0-9]+$|_test\.go$|_test\.py$|(^|\/)test_[^/]+\.py$/i;
+
+const HEURISTIC_EXCLUDED_DIR_REGEX = /(^|\/)(examples?|samples?|scripts?)(\/|$)/i;
+
+const CONFIG_ONLY_PACKAGE_REGEX =
+  /(^|\/|-)(eslint-config|tsconfig|prettier-config|stylelint-config)$/i;
+
+function isHardExcluded(filePath: string): boolean {
+  return HARD_EXCLUDED_DIR_REGEX.test(filePath) || TEST_FILE_SUFFIX_REGEX.test(filePath);
+}
+
+function isHeuristicallyExcluded(filePath: string): boolean {
+  return isHardExcluded(filePath) || HEURISTIC_EXCLUDED_DIR_REGEX.test(filePath);
+}
+
+function isConfigOnlyPackage(pkgDirOrName: string): boolean {
+  const withoutScope = pkgDirOrName.replace(/^@[^/]+\//, '');
+  const dirBase = pkgDirOrName.includes('/') ? pkgDirOrName.split('/').pop() || '' : pkgDirOrName;
+  return CONFIG_ONLY_PACKAGE_REGEX.test(withoutScope) || CONFIG_ONLY_PACKAGE_REGEX.test(dirBase);
+}
+
+function globToRegex(glob: string): RegExp {
+  const clean = glob.replace(/^\.\//, '').replace(/\/+$/, '');
+  const tokenized = clean
+    .replace(/\*\*/g, '__GLOBSTAR__')
+    .replace(/\*/g, '__STAR__')
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/__GLOBSTAR__/g, '.*')
+    .replace(/__STAR__/g, '[^/]+');
+  return new RegExp(`^${tokenized}$`);
+}
+
+function deduplicateWorkspaces(declaredGlobs: string[], resolvedDirs: string[]): string[] {
+  const finalSet = new Set<string>();
+  for (const dir of resolvedDirs) {
+    finalSet.add(dir);
+  }
+
+  for (const rawGlob of declaredGlobs) {
+    const clean = rawGlob.trim().replace(/^\.\//, '').replace(/\/+$/, '');
+    if (!clean || clean.startsWith('!')) continue;
+    if (clean.includes('*')) {
+      const regex = globToRegex(clean);
+      const hasResolvedMatch = resolvedDirs.some((dir) => regex.test(dir));
+      if (!hasResolvedMatch) {
+        finalSet.add(clean);
+      }
+    } else {
+      finalSet.add(clean);
+    }
+  }
+
+  return Array.from(finalSet).sort();
+}
+
 export function detectArchitecture(
   tree: RawGitTreeItem[],
   manifestContents: Record<string, string> = {}
 ): ArchitectureOverview {
   const paths = tree.map((t) => t.path);
   const patterns: string[] = [];
-  const workspacesSet = new Set<string>();
+  const declaredWorkspacesSet = new Set<string>();
   let isMonorepo = false;
   let monorepoTool: string | null = null;
 
@@ -32,8 +100,10 @@ export function detectArchitecture(
       }
       if (inPackages) {
         if (line.trim().startsWith('-')) {
-          const match = line.match(/-\s*["']?([^"'\s]+)["']?/);
-          if (match) workspacesSet.add(match[1].trim());
+          const match = line.match(/-\s*["']?([^"'\s#]+)["']?/);
+          if (match && !match[1].startsWith('!')) {
+            declaredWorkspacesSet.add(match[1].trim());
+          }
         } else if (line.trim().length > 0 && !line.startsWith(' ') && !line.startsWith('\t')) {
           break;
         }
@@ -58,9 +128,13 @@ export function detectArchitecture(
         isMonorepo = true;
         monorepoTool = 'npm/yarn workspaces';
         if (Array.isArray(pkg.workspaces)) {
-          pkg.workspaces.forEach((w: string) => workspacesSet.add(w));
+          pkg.workspaces.forEach((w: string) => {
+            if (typeof w === 'string' && !w.startsWith('!')) declaredWorkspacesSet.add(w);
+          });
         } else if (Array.isArray(pkg.workspaces.packages)) {
-          pkg.workspaces.packages.forEach((w: string) => workspacesSet.add(w));
+          pkg.workspaces.packages.forEach((w: string) => {
+            if (typeof w === 'string' && !w.startsWith('!')) declaredWorkspacesSet.add(w);
+          });
         }
       }
     } catch {
@@ -76,13 +150,14 @@ export function detectArchitecture(
     let inMembers = false;
     for (const line of cargoLines) {
       const trimmed = line.trim();
+      if (trimmed.startsWith('#')) continue;
       if (trimmed.startsWith('members') && trimmed.includes('=')) {
         inMembers = true;
       }
       if (inMembers) {
         const matches = trimmed.matchAll(/["']([^"']+)["']/g);
         for (const match of matches) {
-          workspacesSet.add(match[1]);
+          declaredWorkspacesSet.add(match[1]);
         }
         if (trimmed.includes(']')) {
           inMembers = false;
@@ -91,7 +166,7 @@ export function detectArchitecture(
     }
   }
 
-  // Check for Go workspaces (go.work)
+  // Check for Go workspaces (go.work): supports both `use ( ... )` blocks and single-line `use ./svc`
   if (paths.some((p) => p === 'go.work')) {
     isMonorepo = true;
     if (!monorepoTool) monorepoTool = 'Go workspaces';
@@ -99,37 +174,40 @@ export function detectArchitecture(
     const workLines = workContent.split('\n');
     let inUse = false;
     for (const line of workLines) {
-      const trimmed = line.trim();
-      if (trimmed.startsWith('use (')) {
+      const noComment = line.replace(/\/\/.*$/, '').trim();
+      if (!noComment) continue;
+      if (/^use\s*\($/.test(noComment)) {
         inUse = true;
         continue;
       }
       if (inUse) {
-        if (trimmed.startsWith(')')) {
+        if (noComment.startsWith(')')) {
           inUse = false;
           continue;
         }
-        if (trimmed && !trimmed.startsWith('//')) {
-          workspacesSet.add(trimmed.replace(/^.\//, ''));
-        }
+        const cleaned = noComment.replace(/^["']|["']$/g, '').replace(/^\.\//, '').replace(/\/+$/, '');
+        if (cleaned) declaredWorkspacesSet.add(cleaned);
+        continue;
+      }
+      const singleUseMatch = noComment.match(/^use\s+["']?([^"'\s]+)["']?$/);
+      if (singleUseMatch) {
+        const cleaned = singleUseMatch[1].replace(/^\.\//, '').replace(/\/+$/, '');
+        if (cleaned) declaredWorkspacesSet.add(cleaned);
       }
     }
   }
 
-  // Workspace package discovery from nested manifests
+  // Workspace package discovery from nested package manifests only (exclude Dockerfile-only & build/vendor dirs)
   const nestedManifestDirs = new Set<string>();
   for (const filePath of Object.keys(manifestContents)) {
-    if (filePath.includes('/')) {
-      const lastSlash = filePath.lastIndexOf('/');
-      const dir = filePath.substring(0, lastSlash);
-      if (
-        dir &&
-        !dir.startsWith('node_modules') &&
-        !dir.startsWith('vendor') &&
-        !dir.startsWith('dist')
-      ) {
-        nestedManifestDirs.add(dir);
-      }
+    if (!filePath.includes('/')) continue;
+    if (isHardExcluded(filePath)) continue;
+    const lastSlash = filePath.lastIndexOf('/');
+    const baseName = filePath.substring(lastSlash + 1);
+    if (!PACKAGE_MANIFEST_NAMES.has(baseName)) continue;
+    const dir = filePath.substring(0, lastSlash);
+    if (dir) {
+      nestedManifestDirs.add(dir);
     }
   }
 
@@ -141,20 +219,20 @@ export function detectArchitecture(
     }
   }
 
-  // Populate workspace paths from actual discovered package directories and declared globs
+  // Deduplicate declared wildcard globs against concrete discovered package directories
+  let workspaces: string[] = [];
   if (isMonorepo) {
-    for (const dir of nestedManifestDirs) {
-      workspacesSet.add(dir);
-    }
-    if (workspacesSet.size === 0) {
-      if (paths.some((p) => p.startsWith('apps/'))) workspacesSet.add('apps/*');
-      if (paths.some((p) => p.startsWith('packages/'))) workspacesSet.add('packages/*');
-      if (paths.some((p) => p.startsWith('crates/'))) workspacesSet.add('crates/*');
-      if (paths.some((p) => p.startsWith('services/'))) workspacesSet.add('services/*');
+    const resolvedList = Array.from(nestedManifestDirs);
+    const declaredList = Array.from(declaredWorkspacesSet);
+    workspaces = deduplicateWorkspaces(declaredList, resolvedList);
+    if (workspaces.length === 0) {
+      if (paths.some((p) => p.startsWith('apps/'))) workspaces.push('apps/*');
+      if (paths.some((p) => p.startsWith('packages/'))) workspaces.push('packages/*');
+      if (paths.some((p) => p.startsWith('crates/'))) workspaces.push('crates/*');
+      if (paths.some((p) => p.startsWith('services/'))) workspaces.push('services/*');
+      workspaces.sort();
     }
   }
-
-  const workspaces = Array.from(workspacesSet).sort();
 
   // 2. Pattern Detections
   if (isMonorepo) {
@@ -179,6 +257,8 @@ export function detectArchitecture(
       p.startsWith('backend/') ||
       p.includes('server.ts') ||
       p.includes('app.py') ||
+      p.includes('main.py') ||
+      p.includes('manage.py') ||
       p.includes('main.go')
   );
 
@@ -222,55 +302,72 @@ export function detectArchitecture(
   // 3. Primary Entrypoints Discovery
   const primaryEntrypoints: string[] = [];
   const pathsSet = new Set(paths);
+  const explicitDeclaredTargets = new Map<string, string>(); // path -> evidence source description
 
-  const isExcluded = (candidate: string): boolean => {
-    return (
-      candidate.includes('/test') ||
-      candidate.includes('/__') ||
-      candidate.includes('/fixture') ||
-      candidate.includes('/mock') ||
-      candidate.includes('/dist/') ||
-      candidate.includes('/build/') ||
-      candidate.endsWith('.test.ts') ||
-      candidate.endsWith('.test.js') ||
-      candidate.endsWith('.test.tsx') ||
-      candidate.endsWith('.spec.ts') ||
-      candidate.endsWith('.spec.js') ||
-      candidate.endsWith('.spec.tsx') ||
-      candidate.endsWith('_test.go') ||
-      candidate.endsWith('_test.py')
-    );
-  };
-
-  const addEntrypoint = (candidate: string) => {
-    if (
-      pathsSet.has(candidate) &&
-      !primaryEntrypoints.includes(candidate) &&
-      !isExcluded(candidate)
-    ) {
-      if (candidate.endsWith('App.tsx') && !isSupportedAppTsx(candidate, pathsSet, manifestContents)) {
-        return;
-      }
-      primaryEntrypoints.push(candidate);
+  const addEntrypoint = (candidate: string, allowHeuristicDirs = false) => {
+    if (!pathsSet.has(candidate) || primaryEntrypoints.includes(candidate)) {
+      return;
     }
+    if (allowHeuristicDirs ? isHardExcluded(candidate) : isHeuristicallyExcluded(candidate)) {
+      return;
+    }
+    if (candidate.endsWith('App.tsx') && !isSupportedAppTsx(candidate, pathsSet, manifestContents)) {
+      return;
+    }
+    primaryEntrypoints.push(candidate);
   };
 
-  // 3a. Manifest-declared entrypoints (highest priority author-declared)
+  // 3a. Author-declared entrypoints (package.json, pyproject.toml, Cargo.toml)
   for (const [manifestPath, content] of Object.entries(manifestContents)) {
+    if (isHardExcluded(manifestPath)) continue;
+
     if (manifestPath.endsWith('package.json')) {
       const meta = parsePackageJsonMetadata(content, manifestPath, pathsSet);
-      if (meta?.declaredEntrypoints) {
+      if (!meta) continue;
+      const manifestDir = manifestPath.includes('/')
+        ? manifestPath.substring(0, manifestPath.lastIndexOf('/'))
+        : '';
+      const configPkg = isConfigOnlyPackage(meta.name || manifestDir);
+
+      if (meta.declaredEntrypoints) {
         for (const ep of meta.declaredEntrypoints) {
-          addEntrypoint(ep.path);
+          if (ep.source === 'bin') {
+            explicitDeclaredTargets.set(ep.path, `Declared as package bin in ${manifestPath}`);
+            addEntrypoint(ep.path, true);
+          } else if (!configPkg) {
+            explicitDeclaredTargets.set(
+              ep.path,
+              `Declared as package ${ep.source} in ${manifestPath}`
+            );
+            addEntrypoint(ep.path, false);
+          }
         }
+      }
+    } else if (manifestPath.endsWith('pyproject.toml')) {
+      const pyScripts = parsePyprojectScripts(content, manifestPath, pathsSet);
+      for (const script of pyScripts) {
+        explicitDeclaredTargets.set(
+          script.path,
+          `Declared in ${manifestPath} [project.scripts] (${script.command})`
+        );
+        addEntrypoint(script.path, true);
+      }
+    } else if (manifestPath.endsWith('Cargo.toml')) {
+      const cargoMeta = parseCargoTomlMetadata(content, manifestPath, pathsSet);
+      for (const target of cargoMeta.declaredTargets) {
+        explicitDeclaredTargets.set(
+          target.path,
+          `Declared in ${manifestPath} ${target.section}`
+        );
+        addEntrypoint(target.path, false);
       }
     }
   }
 
-  // 3b. Workspace application entrypoints across all discovered workspaces
+  // 3b. Workspace application entrypoints across discovered concrete workspaces
   const allWorkspaces = Array.from(new Set([...workspaces, ...nestedManifestDirs]));
   for (const ws of allWorkspaces) {
-    if (ws.includes('*')) continue;
+    if (ws.includes('*') || isConfigOnlyPackage(ws)) continue;
     const wsPrefix = ws.endsWith('/') ? ws : `${ws}/`;
     const wsCandidates = [
       `${wsPrefix}src/server.ts`,
@@ -279,11 +376,18 @@ export function detectArchitecture(
       `${wsPrefix}src/App.tsx`,
       `${wsPrefix}src/index.ts`,
       `${wsPrefix}src/index.tsx`,
+      `${wsPrefix}index.ts`,
+      `${wsPrefix}index.js`,
       `${wsPrefix}src/app.ts`,
       `${wsPrefix}server.ts`,
       `${wsPrefix}main.go`,
       `${wsPrefix}main.py`,
       `${wsPrefix}app.py`,
+      `${wsPrefix}app/main.py`,
+      `${wsPrefix}src/main.py`,
+      `${wsPrefix}manage.py`,
+      `${wsPrefix}wsgi.py`,
+      `${wsPrefix}asgi.py`,
       `${wsPrefix}src/main.rs`,
       `${wsPrefix}src/lib.rs`,
       `${wsPrefix}index.html`,
@@ -310,6 +414,12 @@ export function detectArchitecture(
     'cmd/main.go',
     'main.py',
     'app.py',
+    'app/main.py',
+    'src/main.py',
+    'src/app.py',
+    'manage.py',
+    'wsgi.py',
+    'asgi.py',
     'index.html',
     'src/main.rs',
     'src/lib.rs',
@@ -319,19 +429,24 @@ export function detectArchitecture(
     addEntrypoint(cand);
   }
 
-  // Dynamic search for Go cmd/<service>/main.go and package-level entrypoints
+  // Dynamic search for Go cmd/<service>/main.go, Python src/<pkg>/main.py, Rust src/bin/*.rs,
+  // and package-root / src-root workspace entrypoints (explicitly excluding internal barrels & config packages)
   for (const p of paths) {
+    if (isHeuristicallyExcluded(p)) continue;
+
     if (
       /(^|\/)cmd\/[^/]+\/main\.go$/.test(p) ||
-      ((p.startsWith('apps/') || p.startsWith('packages/') || p.startsWith('crates/') || p.startsWith('services/')) &&
-        (p.endsWith('/index.js') ||
-          p.endsWith('/index.ts') ||
-          p.endsWith('/main.go') ||
-          p.endsWith('/main.rs') ||
-          p.endsWith('/lib.rs') ||
-          p.endsWith('/app.py') ||
-          p.endsWith('/main.py')))
+      /^src\/[^/]+\/main\.py$/.test(p) ||
+      /(^|\/)src\/bin\/[^/]+\.rs$/.test(p)
     ) {
+      addEntrypoint(p);
+      continue;
+    }
+
+    const wsRootMatch = p.match(
+      /^(?:apps|packages|crates|services)\/([^/]+)\/(?:src\/)?(index\.(?:ts|tsx|js)|main\.go|main\.rs|lib\.rs|app\.py|main\.py)$/
+    );
+    if (wsRootMatch && !isConfigOnlyPackage(wsRootMatch[1])) {
       addEntrypoint(p);
     }
   }
@@ -352,7 +467,8 @@ export function detectArchitecture(
     keyLandmarks,
     isMonorepo,
     workspaces,
-    manifestContents
+    manifestContents,
+    explicitDeclaredTargets
   );
 
   return {
@@ -372,6 +488,7 @@ interface ManifestMetadata {
   isPrivate?: boolean;
   scripts?: string[];
   dependenciesCount?: number;
+  allDependencyNames: Set<string>;
   declaredEntrypoints?: Array<{ path: string; source: 'main' | 'module' | 'bin' | 'exports' }>;
   workspaces?: string[];
   raw?: Record<string, unknown>;
@@ -394,6 +511,15 @@ function parsePackageJsonMetadata(
       pkg.dependencies && typeof pkg.dependencies === 'object'
         ? Object.keys(pkg.dependencies).length
         : 0;
+
+    const allDependencyNames = new Set<string>();
+    for (const depMap of [pkg.dependencies, pkg.devDependencies, pkg.peerDependencies]) {
+      if (depMap && typeof depMap === 'object') {
+        for (const depName of Object.keys(depMap)) {
+          allDependencyNames.add(depName);
+        }
+      }
+    }
 
     let workspaces: string[] | undefined;
     if (Array.isArray(pkg.workspaces)) {
@@ -476,6 +602,7 @@ function parsePackageJsonMetadata(
       isPrivate,
       scripts,
       dependenciesCount,
+      allDependencyNames,
       declaredEntrypoints,
       workspaces,
       raw: pkg,
@@ -483,6 +610,51 @@ function parsePackageJsonMetadata(
   } catch {
     return null;
   }
+}
+
+function parsePyprojectScripts(
+  content: string,
+  manifestPath: string,
+  pathsSet: Set<string>
+): Array<{ command: string; path: string }> {
+  const results: Array<{ command: string; path: string }> = [];
+  const manifestDir = manifestPath.includes('/')
+    ? `${manifestPath.substring(0, manifestPath.lastIndexOf('/'))}/`
+    : '';
+  const lines = content.split('\n');
+  let inScripts = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (trimmed.startsWith('[')) {
+      inScripts = trimmed === '[project.scripts]' || trimmed === '[tool.poetry.scripts]';
+      continue;
+    }
+    if (!inScripts) continue;
+
+    const match = trimmed.match(/^([a-zA-Z0-9._-]+)\s*=\s*["']([^"']+)["']/);
+    if (!match) continue;
+    const command = match[1];
+    const targetExpr = match[2].split(':')[0].trim();
+    if (!targetExpr) continue;
+    const modPath = targetExpr.replace(/\./g, '/');
+
+    const candidates = [
+      `${manifestDir}${modPath}.py`,
+      `${manifestDir}src/${modPath}.py`,
+      `${manifestDir}${modPath}/__init__.py`,
+      `${manifestDir}src/${modPath}/__init__.py`,
+    ];
+    for (const cand of candidates) {
+      if (pathsSet.has(cand)) {
+        results.push({ command, path: cand });
+        break;
+      }
+    }
+  }
+
+  return results;
 }
 
 function parseGoModMetadata(content: string): { module?: string; goVersion?: string } {
@@ -500,18 +672,65 @@ function parseGoModMetadata(content: string): { module?: string; goVersion?: str
   return { module, goVersion };
 }
 
-function parseCargoTomlMetadata(content: string): { name?: string; isWorkspace?: boolean } {
+function parseCargoTomlMetadata(
+  content: string,
+  manifestPath = 'Cargo.toml',
+  pathsSet?: Set<string>
+): {
+  name?: string;
+  isWorkspace?: boolean;
+  declaredTargets: Array<{ path: string; section: '[[bin]]' | '[lib]' }>;
+} {
   const lines = content.split('\n');
-  let name: string | undefined;
-  const isWorkspace = content.includes('[workspace]');
+  const manifestDir = manifestPath.includes('/')
+    ? `${manifestPath.substring(0, manifestPath.lastIndexOf('/'))}/`
+    : '';
+
+  let packageName: string | undefined;
+  let workspacePackageName: string | undefined;
+  const isWorkspace = /^\[workspace\]/m.test(content);
+  const declaredTargets: Array<{ path: string; section: '[[bin]]' | '[lib]' }> = [];
+
+  let currentSection = '';
   for (const line of lines) {
     const trimmed = line.trim();
-    if (trimmed.startsWith('name') && trimmed.includes('=')) {
-      const match = trimmed.match(/name\s*=\s*["']([^"']+)["']/);
-      if (match) name = match[1];
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    if (trimmed.startsWith('[')) {
+      currentSection = trimmed;
+      continue;
+    }
+
+    if (currentSection === '[package]') {
+      const match = trimmed.match(/^name\s*=\s*["']([^"']+)["']/);
+      if (match && !packageName) {
+        packageName = match[1];
+      }
+    } else if (currentSection === '[workspace.package]') {
+      const match = trimmed.match(/^name\s*=\s*["']([^"']+)["']/);
+      if (match && !workspacePackageName) {
+        workspacePackageName = match[1];
+      }
+    } else if ((currentSection === '[[bin]]' || currentSection === '[lib]') && pathsSet) {
+      const pathMatch = trimmed.match(/^path\s*=\s*["']([^"']+)["']/);
+      if (pathMatch) {
+        const clean = pathMatch[1].replace(/^\.\//, '');
+        const resolved = `${manifestDir}${clean}`;
+        if (pathsSet.has(resolved)) {
+          declaredTargets.push({
+            path: resolved,
+            section: currentSection as '[[bin]]' | '[lib]',
+          });
+        }
+      }
     }
   }
-  return { name, isWorkspace };
+
+  return {
+    name: packageName ?? workspacePackageName,
+    isWorkspace,
+    declaredTargets,
+  };
 }
 
 function isSupportedAppTsx(
@@ -559,6 +778,31 @@ function isSupportedAppTsx(
   return false;
 }
 
+function getEntrypointPriorityTier(entryPath: string): number {
+  // Tier 0: Backend server / Python app / Go cmd/main / Rust binary main
+  if (
+    /(^|\/)(server|app)\.(ts|js)$|(^|\/)cmd\/[^/]+\/main\.go$|(^|\/)main\.go$|(^|\/)(app\/main|src\/main|src\/[^/]+\/main|main|app|manage|wsgi|asgi)\.py$|(^|\/)src\/main\.rs$|(^|\/)main\.rs$/i.test(
+      entryPath
+    )
+  ) {
+    return 0;
+  }
+  // Tier 1: Frontend JS/TS bootstrapper (strictly ahead of App.tsx and index.html)
+  if (/(^|\/)(main|index)\.(tsx|jsx)$|(^|\/)(apps\/(web|client)|client|frontend)\/src\/main\.(ts|tsx|js|jsx)$/i.test(entryPath)) {
+    return 1;
+  }
+  // Tier 2: Root App component
+  if (/(^|\/)App\.(tsx|jsx)$/i.test(entryPath)) {
+    return 2;
+  }
+  // Tier 4: Static HTML shell fallback
+  if (/(^|\/)index\.html$/i.test(entryPath)) {
+    return 4;
+  }
+  // Tier 3: Libraries, CLIs, Rust lib.rs / src/bin/*.rs, declared scripts
+  return 3;
+}
+
 /**
  * Deterministically constructs a recommended "Start Here" reading sequence for onboarding into a repository.
  * Operates purely on structural landmarks (README, primary entrypoints, root manifests, configuration, shared packages).
@@ -569,7 +813,8 @@ export function generateReadingGuidance(
   keyLandmarks: LandmarkInfo[],
   isMonorepo: boolean,
   workspaces: string[],
-  manifestContents: Record<string, string> = {}
+  manifestContents: Record<string, string> = {},
+  explicitDeclaredTargets: Map<string, string> = new Map()
 ): ReadingGuidanceItem[] {
   const guidance: ReadingGuidanceItem[] = [];
   const seenPaths = new Set<string>();
@@ -618,6 +863,7 @@ export function generateReadingGuidance(
     'Cargo.toml',
     'go.mod',
     'pyproject.toml',
+    'setup.py',
     'requirements.txt',
     'pom.xml',
     'build.gradle',
@@ -673,7 +919,7 @@ export function generateReadingGuidance(
           'manifest'
         );
       } else if (candidate === 'Cargo.toml') {
-        const meta = parseCargoTomlMetadata(manifestContents['Cargo.toml'] || '');
+        const meta = parseCargoTomlMetadata(manifestContents['Cargo.toml'] || '', candidate, pathsSet);
         const nameStr = meta.name ? `package ${meta.name}` : 'Rust crate';
         const wsStr = meta.isWorkspace ? ' with workspace members' : '';
         addStep(
@@ -699,42 +945,50 @@ export function generateReadingGuidance(
   }
 
   // Step 3 & 4: Primary Runtime Entrypoints
-  // Sort entrypoints: server/api first, then client/web/app, then library/cli
   const sortedEntrypoints = [...primaryEntrypoints].sort((a, b) => {
-    const isServerA = /(server|main\.go|app\.py|main\.rs)/i.test(a);
-    const isServerB = /(server|main\.go|app\.py|main\.rs)/i.test(b);
-    if (isServerA && !isServerB) return -1;
-    if (!isServerA && isServerB) return 1;
-    const isClientA = /(main\.tsx|app\.tsx|index\.html)/i.test(a);
-    const isClientB = /(main\.tsx|app\.tsx|index\.html)/i.test(b);
-    if (isClientA && !isClientB) return -1;
-    if (!isClientA && isClientB) return 1;
+    const tierDiff = getEntrypointPriorityTier(a) - getEntrypointPriorityTier(b);
+    if (tierDiff !== 0) return tierDiff;
     return a.localeCompare(b);
   });
+
+  const sharedPackageCandidates = [
+    'packages/shared/src/index.ts',
+    'packages/shared/package.json',
+    'packages/core/src/index.ts',
+    'packages/core/package.json',
+    'packages/common/src/index.ts',
+    'packages/common/package.json',
+  ];
+  const sharedContractsSet = new Set(isMonorepo ? sharedPackageCandidates : []);
 
   let entrypointCount = 0;
   for (const entry of sortedEntrypoints) {
     if (entrypointCount >= 2) break;
-    if (seenPaths.has(entry)) continue;
+    if (seenPaths.has(entry) || sharedContractsSet.has(entry)) continue;
 
     let rationale = 'Execution kickoff point bootstrapping runtime services and routes.';
     let evidence = `Identified runtime entrypoint in repository tree (${entry}).`;
     let evidenceSource: ReadingGuidanceEvidenceSource = 'structure';
 
-    // Check if declared in any package.json
-    for (const [mPath, content] of Object.entries(manifestContents)) {
-      if (mPath.endsWith('package.json')) {
-        const meta = parsePackageJsonMetadata(content, mPath, pathsSet);
-        const match = meta?.declaredEntrypoints?.find((d) => d.path === entry);
-        if (match) {
-          evidence = `Declared as package ${match.source} in ${mPath}`;
-          evidenceSource = 'manifest';
-          break;
+    const declaredEv = explicitDeclaredTargets.get(entry);
+    if (declaredEv) {
+      evidence = declaredEv;
+      evidenceSource = 'manifest';
+    } else {
+      for (const [mPath, content] of Object.entries(manifestContents)) {
+        if (mPath.endsWith('package.json')) {
+          const meta = parsePackageJsonMetadata(content, mPath, pathsSet);
+          const match = meta?.declaredEntrypoints?.find((d) => d.path === entry);
+          if (match) {
+            evidence = `Declared as package ${match.source} in ${mPath}`;
+            evidenceSource = 'manifest';
+            break;
+          }
         }
       }
     }
 
-    if (/(cmd\/[^/]+\/main\.go|main\.go)/i.test(entry)) {
+    if (/(cmd\/[^/]+\/main\.go|main\.go)$/i.test(entry)) {
       const isCli = /(cli|tool|cmd\/[^/]*cli)/i.test(entry);
       const isServer = /(server|api|daemon|gateway)/i.test(entry);
       rationale = isCli
@@ -746,6 +1000,18 @@ export function generateReadingGuidance(
         evidence = `Canonical Go application entrypoint convention (${entry})`;
         evidenceSource = 'convention';
       }
+    } else if (/(manage|wsgi|asgi)\.py$/i.test(entry)) {
+      rationale = 'Python web framework application and server gateway entrypoint.';
+      if (evidenceSource !== 'manifest') {
+        evidence = `Python application entrypoint (${entry})`;
+        evidenceSource = 'convention';
+      }
+    } else if (/(app\/main|src\/main|src\/[^/]+\/main|main|app)\.py$/i.test(entry)) {
+      rationale = 'Python application entrypoint initializing application routes and runtime wiring.';
+      if (evidenceSource !== 'manifest') {
+        evidence = `Python application entrypoint (${entry})`;
+        evidenceSource = 'structure';
+      }
     } else if (/(web|client|main\.tsx|app\.tsx|index\.html)/i.test(entry)) {
       rationale = 'Frontend client bootstrapper mounting DOM components and view state.';
       if (evidenceSource !== 'manifest') {
@@ -756,7 +1022,7 @@ export function generateReadingGuidance(
       if (evidenceSource !== 'manifest') {
         evidence = `Backend service bootstrapper in ${entry}`;
       }
-    } else if (/(main\.rs)/i.test(entry)) {
+    } else if (/(src\/bin\/[^/]+\.rs|main\.rs)$/i.test(entry)) {
       rationale = 'Binary crate entrypoint initializing runtime execution.';
       if (evidenceSource !== 'manifest') {
         evidence = `Rust binary executable root (${entry})`;
@@ -776,33 +1042,41 @@ export function generateReadingGuidance(
     entrypointCount++;
   }
 
-  // Step 5: Shared Core Contracts or Key Workspace Package
+  // Step 5: Shared Core Contracts or Key Workspace Package (verified via parsed dependencies)
   if (isMonorepo) {
-    const sharedPackageCandidates = [
-      'packages/shared/src/index.ts',
-      'packages/shared/package.json',
-      'packages/core/src/index.ts',
-      'packages/core/package.json',
-      'packages/common/src/index.ts',
-      'packages/common/package.json',
-    ];
+    const parsedManifests = new Map<string, ManifestMetadata>();
+    for (const [mPath, content] of Object.entries(manifestContents)) {
+      if (mPath.endsWith('package.json')) {
+        const meta = parsePackageJsonMetadata(content, mPath, pathsSet);
+        if (meta) parsedManifests.set(mPath, meta);
+      }
+    }
+
     let addedShared = false;
     for (const sharedCand of sharedPackageCandidates) {
       if (pathsSet.has(sharedCand) && !seenPaths.has(sharedCand)) {
-        const pkgDir = sharedCand.substring(0, sharedCand.lastIndexOf('/'));
+        const pkgDir = sharedCand.startsWith('packages/')
+          ? sharedCand.split('/').slice(0, 2).join('/')
+          : sharedCand.substring(0, sharedCand.lastIndexOf('/'));
+        const sharedPkgJsonPath = `${pkgDir}/package.json`;
+        const sharedPkgMeta = parsedManifests.get(sharedPkgJsonPath);
+        const sharedPkgName = sharedPkgMeta?.name;
+
         let referencingApp: string | null = null;
-        for (const [mPath, content] of Object.entries(manifestContents)) {
-          if (mPath.endsWith('package.json') && !mPath.startsWith(pkgDir)) {
-            if (content.includes('shared') || content.includes('@archlens/shared') || content.includes('workspace:')) {
-              referencingApp = mPath.replace('/package.json', '');
+        if (sharedPkgName) {
+          for (const [mPath, meta] of parsedManifests.entries()) {
+            if (mPath === sharedPkgJsonPath) continue;
+            if (meta.allDependencyNames.has(sharedPkgName)) {
+              referencingApp = mPath.replace(/\/package\.json$/, '');
               break;
             }
           }
         }
 
-        const evidenceStr = referencingApp
-          ? `Workspace package referenced as dependency by ${referencingApp}`
-          : `Discovered workspace library package in ${pkgDir}`;
+        const evidenceStr =
+          referencingApp && sharedPkgName
+            ? `Workspace package '${sharedPkgName}' referenced in ${referencingApp}/package.json dependencies`
+            : `Discovered workspace library package in ${pkgDir}`;
         const source: ReadingGuidanceEvidenceSource = referencingApp ? 'manifest' : 'structure';
 
         addStep(
@@ -823,7 +1097,8 @@ export function generateReadingGuidance(
           !seenPaths.has(lm.path) &&
           (lm.path.startsWith('packages/') ||
             lm.path.startsWith('crates/') ||
-            lm.path.startsWith('services/'))
+            lm.path.startsWith('services/')) &&
+          !isConfigOnlyPackage(lm.path.split('/').slice(0, 2).join('/'))
       );
       if (keyPkgLandmark) {
         addStep(

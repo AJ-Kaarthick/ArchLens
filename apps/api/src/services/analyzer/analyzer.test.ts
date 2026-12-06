@@ -904,4 +904,265 @@ members = [
       expect(composeItem?.evidence).toBe('Multi-service container orchestration specification (docker-compose.yml)');
     });
   });
+
+  describe('Phase 2 Multi-Repo Validation & Hardening', () => {
+    const makeBlob = (path: string, size = 100): RawGitTreeItem => ({
+      path,
+      mode: '100644',
+      type: 'blob',
+      sha: 'fake-sha',
+      size,
+    });
+
+    it('deduplicates workspaces, filters internal barrels & config packages, ranks main.tsx ahead of index.html, and parses shared deps', () => {
+      const tree: RawGitTreeItem[] = [
+        makeBlob('README.md', 500),
+        makeBlob('pnpm-workspace.yaml', 80),
+        makeBlob('package.json', 200),
+        makeBlob('apps/api/package.json', 200),
+        makeBlob('apps/api/src/server.ts', 500),
+        makeBlob('apps/api/src/services/analyzer/index.ts', 300),
+        makeBlob('apps/web/package.json', 200),
+        makeBlob('apps/web/index.html', 150),
+        makeBlob('apps/web/src/main.tsx', 200),
+        makeBlob('apps/web/src/App.tsx', 400),
+        makeBlob('apps/web/src/components/ui/index.ts', 120),
+        makeBlob('packages/shared/package.json', 150),
+        makeBlob('packages/shared/src/index.ts', 250),
+        makeBlob('packages/eslint-config/package.json', 100),
+        makeBlob('packages/eslint-config/index.js', 120),
+        makeBlob('infra/Dockerfile', 100),
+        makeBlob('Dockerfile', 100),
+      ];
+
+      const manifestContents = {
+        'pnpm-workspace.yaml': 'packages:\n  - "apps/*"\n  - "packages/*"',
+        'package.json': JSON.stringify({ name: 'archlens-root', private: true }),
+        'apps/api/package.json': JSON.stringify({
+          name: '@archlens/api',
+          dependencies: { '@archlens/shared': 'workspace:*', fastify: '^4.26.0' },
+        }),
+        'apps/web/package.json': JSON.stringify({
+          name: '@archlens/web',
+          dependencies: { '@archlens/shared': 'workspace:*', react: '^18.2.0' },
+        }),
+        'packages/shared/package.json': JSON.stringify({
+          name: '@archlens/shared',
+          main: 'dist/index.js',
+        }),
+        'packages/eslint-config/package.json': JSON.stringify({
+          name: '@archlens/eslint-config',
+          main: 'index.js',
+        }),
+        'infra/Dockerfile': 'FROM node:20-alpine',
+      };
+
+      const arch = detectArchitecture(tree, manifestContents);
+
+      // 1. Deduplicated workspaces: concrete resolved members, NO duplicate apps/* or packages/*, NO Dockerfile-only infra/
+      expect(arch.workspaces).toEqual([
+        'apps/api',
+        'apps/web',
+        'packages/eslint-config',
+        'packages/shared',
+      ]);
+      expect(arch.workspaces).not.toContain('apps/*');
+      expect(arch.workspaces).not.toContain('packages/*');
+      expect(arch.workspaces).not.toContain('infra');
+
+      // 2. Primary entrypoints exclude internal barrels & config-only packages
+      expect(arch.primaryEntrypoints).toContain('apps/api/src/server.ts');
+      expect(arch.primaryEntrypoints).toContain('apps/web/src/main.tsx');
+      expect(arch.primaryEntrypoints).not.toContain('packages/eslint-config/index.js');
+      expect(arch.primaryEntrypoints).not.toContain('apps/web/src/components/ui/index.ts');
+      expect(arch.primaryEntrypoints).not.toContain('apps/api/src/services/analyzer/index.ts');
+
+      // Landmarks also exclude internal barrels and eslint-config
+      const landmarkPaths = arch.keyLandmarks.map((lm) => lm.path);
+      expect(landmarkPaths).not.toContain('apps/web/src/components/ui/index.ts');
+      expect(landmarkPaths).not.toContain('apps/api/src/services/analyzer/index.ts');
+      expect(landmarkPaths).not.toContain('packages/eslint-config/index.js');
+
+      // 3. Start Here selects apps/web/src/main.tsx ahead of apps/web/index.html & apps/web/src/App.tsx
+      const guidancePaths = arch.readingGuidance!.map((g) => g.path);
+      expect(guidancePaths).toContain('apps/api/src/server.ts');
+      expect(guidancePaths).toContain('apps/web/src/main.tsx');
+      expect(guidancePaths).not.toContain('apps/web/index.html');
+
+      // 4. Shared package evidence comes from parsed dependencies (not raw substring match)
+      const sharedStep = arch.readingGuidance!.find(
+        (g) => g.path === 'packages/shared/src/index.ts'
+      );
+      expect(sharedStep?.evidenceSource).toBe('manifest');
+      expect(sharedStep?.evidence).toContain("'@archlens/shared'");
+      expect(sharedStep?.evidence).toContain('dependencies');
+    });
+
+    it('does not invent shared-package manifest dependency evidence from incidental substring match', () => {
+      const tree: RawGitTreeItem[] = [
+        makeBlob('pnpm-workspace.yaml', 50),
+        makeBlob('apps/api/package.json', 100),
+        makeBlob('apps/api/src/server.ts', 200),
+        makeBlob('packages/shared/package.json', 100),
+        makeBlob('packages/shared/src/index.ts', 200),
+      ];
+      const manifestContents = {
+        'pnpm-workspace.yaml': 'packages:\n  - "apps/*"\n  - "packages/*"',
+        'apps/api/package.json': JSON.stringify({
+          name: 'api',
+          description: 'Contains the word shared in prose only',
+          dependencies: { fastify: '^4.0.0' },
+        }),
+        'packages/shared/package.json': JSON.stringify({
+          name: '@acme/shared',
+        }),
+      };
+
+      const arch = detectArchitecture(tree, manifestContents);
+      const sharedStep = arch.readingGuidance!.find(
+        (g) => g.path === 'packages/shared/src/index.ts'
+      );
+      expect(sharedStep).toBeDefined();
+      expect(sharedStep?.evidenceSource).toBe('structure');
+      expect(sharedStep?.evidence).toBe('Discovered workspace library package in packages/shared');
+    });
+
+    it('detects Python FastAPI and Django layouts plus pyproject.toml [project.scripts]', () => {
+      // FastAPI app/main.py + pyproject.toml [project.scripts]
+      const fastapiTree: RawGitTreeItem[] = [
+        makeBlob('README.md', 100),
+        makeBlob('pyproject.toml', 200),
+        makeBlob('app/main.py', 400),
+        makeBlob('app/cli.py', 250),
+        makeBlob('.venv/lib/site-packages/fastapi/main.py', 500),
+        makeBlob('__pycache__/main.cpython-312.pyc', 100),
+      ];
+      const fastapiArch = detectArchitecture(fastapiTree, {
+        'pyproject.toml': `[project]
+name = "fastapi-service"
+dependencies = ["fastapi>=0.110.0"]
+
+[project.scripts]
+my-cli = "app.cli:run"
+`,
+      });
+
+      expect(fastapiArch.primaryEntrypoints).toContain('app/main.py');
+      expect(fastapiArch.primaryEntrypoints).toContain('app/cli.py');
+      expect(fastapiArch.primaryEntrypoints).not.toContain(
+        '.venv/lib/site-packages/fastapi/main.py'
+      );
+      expect(fastapiArch.readingGuidance!.some((g) => g.path === 'app/main.py')).toBe(true);
+
+      // Django manage.py + wsgi.py
+      const djangoTree: RawGitTreeItem[] = [
+        makeBlob('README.md', 100),
+        makeBlob('requirements.txt', 100),
+        makeBlob('manage.py', 200),
+        makeBlob('wsgi.py', 150),
+      ];
+      const djangoArch = detectArchitecture(djangoTree, {
+        'requirements.txt': 'django>=5.0\n',
+      });
+      expect(djangoArch.primaryEntrypoints).toContain('manage.py');
+      expect(djangoArch.primaryEntrypoints).toContain('wsgi.py');
+      const manageStep = djangoArch.readingGuidance!.find((g) => g.path === 'manage.py');
+      expect(manageStep?.role).toBe('entrypoint');
+    });
+
+    it('parses single-line go.work directives and excludes vendor/examples from Go entrypoints', () => {
+      const tree: RawGitTreeItem[] = [
+        makeBlob('README.md', 100),
+        makeBlob('go.work', 100),
+        makeBlob('svc-a/go.mod', 80),
+        makeBlob('svc-a/cmd/api/main.go', 300),
+        makeBlob('svc-b/go.mod', 80),
+        makeBlob('svc-b/main.go', 300),
+        makeBlob('vendor/github.com/pkg/cmd/tool/main.go', 300),
+        makeBlob('examples/quickstart/main.go', 200),
+      ];
+
+      const arch = detectArchitecture(tree, {
+        'go.work': 'go 1.22\nuse ./svc-a\nuse ./svc-b\n',
+        'svc-a/go.mod': 'module example.com/svc-a\ngo 1.22',
+        'svc-b/go.mod': 'module example.com/svc-b\ngo 1.22',
+      });
+
+      expect(arch.isMonorepo).toBe(true);
+      expect(arch.monorepoTool).toBe('Go workspaces');
+      expect(arch.workspaces).toEqual(['svc-a', 'svc-b']);
+      expect(arch.primaryEntrypoints).toContain('svc-a/cmd/api/main.go');
+      expect(arch.primaryEntrypoints).toContain('svc-b/main.go');
+      expect(arch.primaryEntrypoints).not.toContain('vendor/github.com/pkg/cmd/tool/main.go');
+      expect(arch.primaryEntrypoints).not.toContain('examples/quickstart/main.go');
+    });
+
+    it('parses Rust [package] name without bin overwrite, detects [[bin]] paths and src/bin/*.rs, and excludes target/', () => {
+      const tree: RawGitTreeItem[] = [
+        makeBlob('README.md', 100),
+        makeBlob('Cargo.toml', 250),
+        makeBlob('src/lib.rs', 300),
+        makeBlob('src/bin/worker.rs', 250),
+        makeBlob('custom/runner.rs', 200),
+        makeBlob('target/debug/main.rs', 500),
+      ];
+
+      const cargoToml = `[package]
+name = "core-engine"
+version = "0.2.0"
+
+[[bin]]
+name = "runner-bin"
+path = "custom/runner.rs"
+
+[dependencies]
+serde = "1.0"
+`;
+
+      const arch = detectArchitecture(tree, { 'Cargo.toml': cargoToml });
+
+      const rootStep = arch.readingGuidance!.find((g) => g.path === 'Cargo.toml');
+      expect(rootStep?.evidence).toBe('Cargo.toml declares package core-engine');
+      expect(rootStep?.evidence).not.toContain('runner-bin');
+
+      expect(arch.primaryEntrypoints).toContain('custom/runner.rs');
+      expect(arch.primaryEntrypoints).toContain('src/bin/worker.rs');
+      expect(arch.primaryEntrypoints).toContain('src/lib.rs');
+      expect(arch.primaryEntrypoints).not.toContain('target/debug/main.rs');
+    });
+
+    it('filters noisy directories at root and nested paths without false-positiving on apps/contest or explicit bin scripts', () => {
+      const tree: RawGitTreeItem[] = [
+        makeBlob('README.md', 100),
+        makeBlob('package.json', 200),
+        makeBlob('apps/contest/package.json', 100),
+        makeBlob('apps/contest/src/index.ts', 400),
+        makeBlob('dist/index.js', 500),
+        makeBlob('.next/server.js', 500),
+        makeBlob('vendor/lib/index.js', 500),
+        makeBlob('examples/demo/index.ts', 300),
+        makeBlob('scripts/build-helper.js', 200),
+        makeBlob('scripts/cli.js', 300),
+      ];
+
+      const arch = detectArchitecture(tree, {
+        'package.json': JSON.stringify({
+          name: 'noisy-repo',
+          bin: { 'my-cli': './scripts/cli.js' },
+        }),
+        'apps/contest/package.json': JSON.stringify({ name: 'contest-app' }),
+      });
+
+      // Legitimate apps/contest/src/index.ts must NOT be excluded by '/test' substring!
+      expect(arch.primaryEntrypoints).toContain('apps/contest/src/index.ts');
+      // Explicit package.json bin targeting committed scripts/cli.js IS allowed
+      expect(arch.primaryEntrypoints).toContain('scripts/cli.js');
+      // Heuristic noise strictly excluded
+      expect(arch.primaryEntrypoints).not.toContain('dist/index.js');
+      expect(arch.primaryEntrypoints).not.toContain('.next/server.js');
+      expect(arch.primaryEntrypoints).not.toContain('vendor/lib/index.js');
+      expect(arch.primaryEntrypoints).not.toContain('examples/demo/index.ts');
+      expect(arch.primaryEntrypoints).not.toContain('scripts/build-helper.js');
+    });
+  });
 });

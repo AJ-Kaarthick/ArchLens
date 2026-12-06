@@ -176,11 +176,20 @@ export function categorizePath(path: string): FileCategory {
   return 'other';
 }
 
+const NOISY_LANDMARK_DIRS =
+  /(^|\/)(node_modules|dist|build|\.next|\.turbo|vendor|target|__pycache__|\.venv|venv|examples?|samples?|benchmarks?|scripts?)(\/|$)/i;
+
+const CONFIG_ONLY_PACKAGE_DIRS =
+  /(^|\/)(eslint-config|tsconfig|prettier-config|stylelint-config)(\/|$)/i;
+
 export function detectLandmark(path: string): LandmarkInfo | null {
   const normalized = path.replace(/\\/g, '/');
 
-  // Test, fixture, and mock files are never primary entrypoints or production landmarks
-  if (TEST_PATTERNS.some((p) => p.test(normalized))) {
+  // Test, fixture, mock, build, vendor, and noisy directories are never primary entrypoints or production landmarks
+  if (
+    TEST_PATTERNS.some((p) => p.test(normalized)) ||
+    NOISY_LANDMARK_DIRS.test(normalized)
+  ) {
     return null;
   }
 
@@ -255,17 +264,26 @@ export function detectLandmark(path: string): LandmarkInfo | null {
   }
 
   // Key Entrypoints
+  const isIndexFile = fileName === 'index.ts' || fileName === 'index.tsx' || fileName === 'index.js';
+  const isAllowedIndexScope =
+    parts.length <= 2 ||
+    (parts.length === 3 && parts[1] === 'src') ||
+    /^(apps|packages|crates|services)\/[^/]+\/(src\/)?index\.(ts|tsx|js)$/.test(normalized);
+
   if (
     parts.length <= 5 &&
-    (fileName === 'main.ts' ||
-      fileName === 'index.ts' ||
+    !CONFIG_ONLY_PACKAGE_DIRS.test(normalized) &&
+    ((isIndexFile && isAllowedIndexScope) ||
+      fileName === 'main.ts' ||
       fileName === 'main.tsx' ||
       fileName === 'App.tsx' ||
       fileName === 'server.ts' ||
       fileName === 'main.go' ||
       fileName === 'main.py' ||
       fileName === 'app.py' ||
-      fileName === 'index.js' ||
+      fileName === 'manage.py' ||
+      fileName === 'wsgi.py' ||
+      fileName === 'asgi.py' ||
       fileName === 'main.rs' ||
       fileName === 'lib.rs')
   ) {
