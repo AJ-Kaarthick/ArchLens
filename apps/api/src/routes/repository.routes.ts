@@ -7,7 +7,16 @@ import {
   GitHubTreeTooLargeError,
   GitHubPrivateRepositoryError,
   GitHubTimeoutError,
+  GitHubDirectoryError,
+  GitHubBinaryFileError,
 } from '../services/github.service.js';
+import {
+  LandmarkValidationError,
+  parseExcerptParams,
+  validateGitRef,
+  validateLandmarkPath,
+  validateOwnerRepo,
+} from '../services/landmark-content.js';
 import { getRateLimitConfig, type RateLimitConfig } from '../config/rate-limit.js';
 
 export function createRepositoryRoutes(
@@ -225,22 +234,61 @@ export function createRepositoryRoutes(
 
     // 4. GET /api/repositories/:owner/:repo/landmark-content
     fastify.get('/api/repositories/:owner/:repo/landmark-content', async (request, reply) => {
-      const { owner, repo } = request.params as { owner: string; repo: string };
-      const { path, ref } = request.query as { path?: string; ref?: string };
-
-      if (!path) {
-        return reply.status(400).send({
-          error: 'ValidationError',
-          message: "Query parameter 'path' is required.",
-          isRateLimit: false,
-          suggestedAction: null,
-        });
-      }
+      const { owner: rawOwner, repo: rawRepo } = request.params as {
+        owner: string;
+        repo: string;
+      };
+      const { path: rawPath, ref: rawRef, mode, startLine, maxLines } = request.query as {
+        path?: string;
+        ref?: string;
+        mode?: string;
+        startLine?: string;
+        maxLines?: string;
+      };
 
       try {
-        const content = await service.getLandmarkContent(owner, repo, path, ref);
+        const { owner, repo } = validateOwnerRepo(rawOwner, rawRepo);
+        const cleanPath = validateLandmarkPath(rawPath ?? '');
+        const cleanRef =
+          rawRef !== undefined && rawRef.trim().length > 0 ? validateGitRef(rawRef) : undefined;
+        const excerptParams = parseExcerptParams({ mode, startLine, maxLines });
+
+        const content = await service.getLandmarkContent(
+          owner,
+          repo,
+          cleanPath,
+          cleanRef,
+          excerptParams
+        );
         return reply.status(200).send(content);
       } catch (err: unknown) {
+        if (err instanceof LandmarkValidationError) {
+          return reply.status(400).send({
+            error: 'ValidationError',
+            message: err.message,
+            isRateLimit: false,
+            suggestedAction: err.suggestedAction,
+          });
+        }
+
+        if (err instanceof GitHubDirectoryError) {
+          return reply.status(422).send({
+            error: 'NotAFile',
+            message: err.message,
+            isRateLimit: false,
+            suggestedAction: 'Select a file within the repository tree instead of a directory.',
+          });
+        }
+
+        if (err instanceof GitHubBinaryFileError) {
+          return reply.status(415).send({
+            error: 'BinaryFileNotSupported',
+            message: err.message,
+            isRateLimit: false,
+            suggestedAction: 'Binary and compiled assets cannot be previewed as source text.',
+          });
+        }
+
         if (err instanceof GitHubRateLimitError) {
           return reply.status(429).send({
             error: 'RateLimitExceeded',

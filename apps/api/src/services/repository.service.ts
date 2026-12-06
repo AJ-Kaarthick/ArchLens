@@ -10,6 +10,20 @@ import { repositories, analyses } from '../db/schema.js';
 import { githubService, GitHubService } from './github.service.js';
 import { analyzeRepositoryData } from './analyzer/index.js';
 import { selectManifestPathsToFetch, runWithConcurrency } from './analyzer/manifest-selector.js';
+import {
+  DEFAULT_EXCERPT_LINES,
+  sliceLandmarkContent,
+  validateGitRef,
+  validateLandmarkPath,
+  validateOwnerRepo,
+  type LandmarkMode,
+} from './landmark-content.js';
+
+export interface GetLandmarkContentOptions {
+  mode?: LandmarkMode;
+  startLine?: number;
+  maxLines?: number;
+}
 
 export class RepositoryService {
   private gh: GitHubService;
@@ -369,16 +383,16 @@ export class RepositoryService {
     owner: string,
     repo: string,
     path: string,
-    ref?: string
+    ref?: string,
+    options?: GetLandmarkContentOptions
   ): Promise<LandmarkContent> {
-    const cleanOwner = owner.trim();
-    const cleanRepo = repo.trim().replace(/\.git$/, '');
-    const cleanPath = path.replace(/\\/g, '/').replace(/^\/+/, '');
+    const { owner: cleanOwner, repo: cleanRepo } = validateOwnerRepo(owner, repo);
+    const cleanPath = validateLandmarkPath(path);
+    const validatedRef = ref !== undefined && ref.trim().length > 0 ? validateGitRef(ref) : undefined;
 
-    // Path traversal check
-    if (cleanPath.includes('..')) {
-      throw new Error('Invalid path: directory traversal is not allowed.');
-    }
+    const mode: LandmarkMode = options?.mode ?? 'excerpt';
+    const startLine = options?.startLine ?? 1;
+    const maxLines = options?.maxLines ?? DEFAULT_EXCERPT_LINES;
 
     // Ensure repository exists and is public (rejects unanalyzed private repos)
     const record = await this.getLatestAnalysisWithRecord(cleanOwner, cleanRepo);
@@ -386,7 +400,16 @@ export class RepositoryService {
       await this.gh.getRepositoryMetadata(cleanOwner, cleanRepo);
     }
 
-    return this.gh.getFileContent(cleanOwner, cleanRepo, cleanPath, ref);
+    // Pin to analyzed commitSha whenever ref is omitted on an analyzed repository
+    const pinnedRef = validatedRef ?? record?.analysis.commitSha ?? undefined;
+
+    const raw = await this.gh.getFileContent(cleanOwner, cleanRepo, cleanPath, pinnedRef);
+    return sliceLandmarkContent(raw, {
+      mode,
+      startLine,
+      maxLines,
+      ref: pinnedRef,
+    });
   }
 
   async getRecentRepositories(limit = 10): Promise<RecentRepository[]> {

@@ -4,6 +4,7 @@ import {
   RepoInputSchema,
   AnalysisResultSchema,
   LandmarkContentSchema,
+  LandmarkSelectionSchema,
   ApiErrorSchema,
   ReadingGuidanceItemSchema,
 } from './repository.js';
@@ -148,7 +149,7 @@ describe('Shared Contracts - repository', () => {
   });
 
   describe('LandmarkContentSchema', () => {
-    it('validates landmark content payload', () => {
+    it('validates legacy landmark content payload without optional excerpt fields', () => {
       const data = {
         path: 'README.md',
         name: 'README.md',
@@ -160,6 +161,59 @@ describe('Shared Contracts - repository', () => {
       const parsed = LandmarkContentSchema.parse(data);
       expect(parsed.path).toBe('README.md');
       expect(parsed.content).toContain('# Test Project');
+      expect(parsed.startLine).toBeUndefined();
+      expect(parsed.excerptTruncated).toBeUndefined();
+    });
+
+    it('validates extended Code Peek landmark content payload with line bounds and ref', () => {
+      const data = {
+        path: 'apps/api/src/server.ts',
+        name: 'server.ts',
+        size: 8420,
+        content: 'import Fastify from "fastify";',
+        encoding: 'utf-8',
+        isTruncated: false,
+        ref: '237629f83e92b8e889dcd0ffd6be7c96966eb1a1',
+        startLine: 1,
+        endLine: 200,
+        totalLines: 365,
+        excerptTruncated: true,
+        isBinary: false,
+        language: 'typescript',
+      };
+      const parsed = LandmarkContentSchema.parse(data);
+      expect(parsed.ref).toBe('237629f83e92b8e889dcd0ffd6be7c96966eb1a1');
+      expect(parsed.startLine).toBe(1);
+      expect(parsed.endLine).toBe(200);
+      expect(parsed.totalLines).toBe(365);
+      expect(parsed.excerptTruncated).toBe(true);
+      expect(parsed.isBinary).toBe(false);
+      expect(parsed.language).toBe('typescript');
+    });
+  });
+
+  describe('LandmarkSelectionSchema', () => {
+    it('validates selection context from Start Here and Semantic Search', () => {
+      const startHereSelection = LandmarkSelectionSchema.parse({
+        path: 'apps/api/src/server.ts',
+        name: 'server.ts',
+        type: 'entry',
+        step: 3,
+        role: 'entrypoint',
+        rationale: 'Backend service bootstrapper.',
+        evidence: 'Discovered in apps/api',
+        evidenceSource: 'structure',
+      });
+      expect(startHereSelection.step).toBe(3);
+      expect(startHereSelection.evidenceSource).toBe('structure');
+
+      const searchSelection = LandmarkSelectionSchema.parse({
+        path: 'apps/api/src/db/index.ts',
+        highlightStartLine: 15,
+        highlightEndLine: 45,
+      });
+      expect(searchSelection.highlightStartLine).toBe(15);
+      expect(searchSelection.highlightEndLine).toBe(45);
     });
   });
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ArchitectureOverview, LandmarkInfo } from '@archlens/shared';
+import type { ArchitectureOverview, LandmarkSelection } from '@archlens/shared';
 import {
   Layers,
   Box,
@@ -14,7 +14,7 @@ import { Badge } from './ui/Badge.tsx';
 
 interface ArchitectureViewProps {
   architecture: ArchitectureOverview;
-  onSelectLandmark?: (_landmark: LandmarkInfo) => void;
+  onSelectLandmark?: (_landmark: LandmarkSelection) => void;
 }
 
 export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
@@ -60,6 +60,11 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                           ? 'entry'
                           : 'config',
                       description: item.rationale,
+                      step: item.step,
+                      role: item.role,
+                      rationale: item.rationale,
+                      evidence: item.evidence,
+                      evidenceSource: item.evidenceSource,
                     })
                   }
                   className="w-full text-left p-3 rounded-lg bg-slate-950/60 hover:bg-slate-800/80 border border-slate-800 hover:border-slate-700 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"

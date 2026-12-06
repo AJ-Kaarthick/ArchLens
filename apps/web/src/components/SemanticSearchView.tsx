@@ -19,6 +19,7 @@ import type {
   SearchResponse,
   ApiError,
   FileCategory,
+  LandmarkSelection,
 } from '@archlens/shared';
 import { Button } from './ui/Button.tsx';
 import { Card, CardHeader, CardTitle, CardContent } from './ui/Card.tsx';
@@ -29,7 +30,7 @@ import { CodeSnippetSkeleton } from './ui/Skeleton.tsx';
 
 interface SemanticSearchViewProps {
   repository: RepositoryMetadata;
-  onSelectFile?: (_path: string) => void;
+  onSelectFile?: (_selection: LandmarkSelection) => void;
 }
 
 const EXAMPLE_QUERIES = [
@@ -413,9 +414,17 @@ export function SemanticSearchView({ repository, onSelectFile }: SemanticSearchV
                       <Code2 size={15} className="text-cyan-400 shrink-0" />
                       <button
                         type="button"
-                        onClick={() => onSelectFile?.(item.filePath)}
+                        onClick={() =>
+                          onSelectFile?.({
+                            path: item.filePath,
+                            name: item.filePath.split('/').pop(),
+                            description: `Semantic search match (lines ${item.startLine}–${item.endLine})`,
+                            highlightStartLine: item.startLine,
+                            highlightEndLine: item.endLine,
+                          })
+                        }
                         className="text-xs font-mono font-semibold text-cyan-300 hover:text-cyan-200 hover:underline flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan-500"
-                        title="Click to view full landmark content"
+                        title="Click to inspect code peek"
                       >
                         {item.filePath}
                         <ExternalLink size={11} className="opacity-70" />

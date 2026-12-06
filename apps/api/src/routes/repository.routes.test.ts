@@ -5,6 +5,9 @@ import {
   GitHubRateLimitError,
   GitHubPrivateRepositoryError,
   GitHubTimeoutError,
+  GitHubDirectoryError,
+  GitHubBinaryFileError,
+  GitHubNotFoundError,
 } from '../services/github.service.js';
 import type { AnalysisResult, LandmarkContent } from '@archlens/shared';
 
@@ -320,5 +323,103 @@ describe('Repository Fastify Routes', () => {
     expect(res.statusCode).toBe(403);
     const body = JSON.parse(res.body);
     expect(body.error).toBe('PrivateRepositoryNotSupported');
+  });
+
+  it('GET /api/repositories/:owner/:repo/landmark-content forwards ref, mode, startLine, maxLines', async () => {
+    const getLandmarkContentSpy = vi.fn().mockResolvedValue({
+      ...mockLandmark,
+      ref: '237629f',
+      startLine: 5,
+      endLine: 50,
+      totalLines: 120,
+      excerptTruncated: true,
+    });
+    const mockService = {
+      analyze: vi.fn(),
+      getLatestAnalysis: vi.fn(),
+      getLandmarkContent: getLandmarkContentSpy,
+    } as unknown as RepositoryService;
+
+    const app = buildApp({ logger: false, repositoryService: mockService });
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/mock-owner/mock-repo/landmark-content?path=src/a..b.ts&ref=237629f&mode=excerpt&startLine=5&maxLines=100',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(getLandmarkContentSpy).toHaveBeenCalledWith(
+      'mock-owner',
+      'mock-repo',
+      'src/a..b.ts',
+      '237629f',
+      { mode: 'excerpt', startLine: 5, maxLines: 100 }
+    );
+  });
+
+  it('GET /api/repositories/:owner/:repo/landmark-content rejects invalid owner/repo, path traversal, and invalid query params with 400', async () => {
+    const mockService = {
+      analyze: vi.fn(),
+      getLatestAnalysis: vi.fn(),
+      getLandmarkContent: vi.fn(),
+    } as unknown as RepositoryService;
+
+    const app = buildApp({ logger: false, repositoryService: mockService });
+
+    const invalidUrls = [
+      '/api/repositories/mock-owner/mock-repo/landmark-content',
+      '/api/repositories/mock-owner/mock-repo/landmark-content?path=../secret',
+      '/api/repositories/mock-owner/mock-repo/landmark-content?path=%2e%2e/secret',
+      '/api/repositories/mock-owner/mock-repo/landmark-content?path=/etc/passwd',
+      '/api/repositories/mock-owner/mock-repo/landmark-content?path=a%5Cb',
+      '/api/repositories/mock-owner/mock-repo/landmark-content?path=file%00.ts',
+      '/api/repositories/bad..owner/mock-repo/landmark-content?path=README.md',
+      '/api/repositories/mock-owner/bad!repo/landmark-content?path=README.md',
+      '/api/repositories/mock-owner/mock-repo/landmark-content?path=README.md&mode=bogus',
+      '/api/repositories/mock-owner/mock-repo/landmark-content?path=README.md&startLine=0',
+      '/api/repositories/mock-owner/mock-repo/landmark-content?path=README.md&ref=main..other',
+    ];
+
+    for (const url of invalidUrls) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(400);
+      const body = JSON.parse(res.body);
+      expect(body.error).toBe('ValidationError');
+    }
+    expect(mockService.getLandmarkContent).not.toHaveBeenCalled();
+  });
+
+  it('GET /api/repositories/:owner/:repo/landmark-content maps directory (422), binary (415), and not-found (404) cleanly', async () => {
+    const mockService = {
+      analyze: vi.fn(),
+      getLatestAnalysis: vi.fn(),
+      getLandmarkContent: vi
+        .fn()
+        .mockRejectedValueOnce(new GitHubDirectoryError('owner', 'repo', 'src'))
+        .mockRejectedValueOnce(new GitHubBinaryFileError('owner', 'repo', 'logo.png'))
+        .mockRejectedValueOnce(new GitHubNotFoundError('owner', 'repo/missing.ts')),
+    } as unknown as RepositoryService;
+
+    const app = buildApp({ logger: false, repositoryService: mockService });
+
+    const dirRes = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/owner/repo/landmark-content?path=src',
+    });
+    expect(dirRes.statusCode).toBe(422);
+    expect(JSON.parse(dirRes.body).error).toBe('NotAFile');
+
+    const binRes = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/owner/repo/landmark-content?path=logo.png',
+    });
+    expect(binRes.statusCode).toBe(415);
+    expect(JSON.parse(binRes.body).error).toBe('BinaryFileNotSupported');
+
+    const notFoundRes = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/owner/repo/landmark-content?path=missing.ts',
+    });
+    expect(notFoundRes.statusCode).toBe(404);
+    expect(JSON.parse(notFoundRes.body).error).toBe('NotFound');
   });
 });

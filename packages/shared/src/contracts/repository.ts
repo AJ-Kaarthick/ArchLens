@@ -165,6 +165,22 @@ export const ReadingGuidanceItemSchema = z.object({
 
 export type ReadingGuidanceItem = z.infer<typeof ReadingGuidanceItemSchema>;
 
+export const LandmarkSelectionSchema = z.object({
+  path: z.string(),
+  name: z.string().optional(),
+  type: z.enum(['doc', 'config', 'entry', 'manifest']).optional(),
+  description: z.string().optional(),
+  step: z.number().int().positive().optional(),
+  role: z.string().optional(),
+  rationale: z.string().optional(),
+  evidence: z.string().optional(),
+  evidenceSource: ReadingGuidanceEvidenceSourceSchema.optional(),
+  highlightStartLine: z.number().int().positive().optional(),
+  highlightEndLine: z.number().int().positive().optional(),
+});
+
+export type LandmarkSelection = z.infer<typeof LandmarkSelectionSchema>;
+
 export const ArchitectureOverviewSchema = z.object({
   isMonorepo: z.boolean(),
   monorepoTool: z.string().nullable(),
@@ -223,6 +239,13 @@ export const LandmarkContentSchema = z.object({
   content: z.string(),
   encoding: z.string().default('utf-8'),
   isTruncated: z.boolean().default(false),
+  ref: z.string().optional(),
+  startLine: z.number().int().nonnegative().optional(),
+  endLine: z.number().int().nonnegative().optional(),
+  totalLines: z.number().int().nonnegative().optional(),
+  excerptTruncated: z.boolean().optional(),
+  isBinary: z.boolean().optional(),
+  language: z.string().nullable().optional(),
 });
 
 export type LandmarkContent = z.infer<typeof LandmarkContentSchema>;

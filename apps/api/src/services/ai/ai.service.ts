@@ -84,7 +84,8 @@ export class AIService {
         cleanOwner,
         cleanRepo,
         'README.md',
-        analysis.commitSha || undefined
+        analysis.commitSha || undefined,
+        { mode: 'full' }
       );
       if (readme && readme.content) {
         readmeExcerpt = readme.content;

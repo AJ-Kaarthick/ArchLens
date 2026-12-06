@@ -6,7 +6,10 @@ import {
   GitHubTreeTooLargeError,
   GitHubPrivateRepositoryError,
   GitHubTimeoutError,
+  GitHubDirectoryError,
+  GitHubBinaryFileError,
   MAX_TREE_ITEMS,
+  MAX_FILE_SIZE_BYTES,
 } from './github.service.js';
 
 describe('GitHubService (Offline / Mocked)', () => {
@@ -221,6 +224,112 @@ describe('GitHubService (Offline / Mocked)', () => {
 
       const service = new GitHubService();
       await expect(service.getHeadCommit('invalid', 'repo')).rejects.toThrow(GitHubNotFoundError);
+    });
+  });
+
+  describe('getFileContent (Code Peek & Guardrails)', () => {
+    it('preserves "/" separators while URI-encoding path segments and ref', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            name: 'server.ts',
+            path: 'apps/api/src/server.ts',
+            type: 'file',
+            size: 26,
+            encoding: 'base64',
+            content: Buffer.from('export const ok = true;\n').toString('base64'),
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      );
+
+      const service = new GitHubService();
+      const result = await service.getFileContent(
+        'AJ-Kaarthick',
+        'ArchLens',
+        'apps/api/src/server.ts',
+        '237629f'
+      );
+
+      expect(result.content).toContain('export const ok = true;');
+      const requestedUrl = String(fetchSpy.mock.calls[0][0]);
+      expect(requestedUrl).toContain(
+        '/repos/AJ-Kaarthick/ArchLens/contents/apps/api/src/server.ts?ref=237629f'
+      );
+      expect(requestedUrl).not.toContain('apps%2Fapi');
+    });
+
+    it('throws GitHubDirectoryError when GitHub returns an array or non-file type', async () => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(JSON.stringify([{ name: 'index.ts', type: 'file' }]), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      );
+
+      const service = new GitHubService();
+      await expect(service.getFileContent('owner', 'repo', 'apps/api/src')).rejects.toThrow(
+        GitHubDirectoryError
+      );
+    });
+
+    it('throws GitHubBinaryFileError on binary base64 payloads containing null bytes', async () => {
+      const binaryBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a]);
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            name: 'logo.png',
+            path: 'assets/logo.png',
+            type: 'file',
+            size: binaryBuf.length,
+            encoding: 'base64',
+            content: binaryBuf.toString('base64'),
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      );
+
+      const service = new GitHubService();
+      await expect(service.getFileContent('owner', 'repo', 'assets/logo.png')).rejects.toThrow(
+        GitHubBinaryFileError
+      );
+    });
+
+    it('enforces 256 KB streaming cap on download_url fallback without buffering unbounded payloads', async () => {
+      const chunk = Buffer.alloc(100 * 1024, 'a');
+      let chunksSent = 0;
+      const oversizedStream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (chunksSent < 4) {
+            controller.enqueue(new Uint8Array(chunk));
+            chunksSent++;
+          } else {
+            controller.close();
+          }
+        },
+      });
+
+      vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              name: 'huge.txt',
+              path: 'huge.txt',
+              type: 'file',
+              size: 1000, // Understated metadata size; stream exceeds 256 KB
+              download_url: 'https://raw.githubusercontent.com/owner/repo/main/huge.txt',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        )
+        .mockResolvedValueOnce(new Response(oversizedStream, { status: 200 }));
+
+      const service = new GitHubService();
+      const result = await service.getFileContent('owner', 'repo', 'huge.txt');
+
+      expect(result.isTruncated).toBe(true);
+      expect(result.size).toBeGreaterThan(MAX_FILE_SIZE_BYTES);
+      expect(result.content).toContain('exceeds display limit');
     });
   });
 });

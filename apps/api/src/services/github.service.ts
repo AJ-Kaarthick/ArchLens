@@ -1,5 +1,6 @@
 import '../config/env.js';
 import type { RepositoryMetadata, LandmarkContent } from '@archlens/shared';
+import { validateLandmarkPath } from './landmark-content.js';
 
 export class GitHubRateLimitError extends Error {
   readonly isRateLimit = true;
@@ -60,6 +61,45 @@ export class GitHubApiError extends Error {
     this.name = 'GitHubApiError';
     this.status = status;
   }
+}
+
+export class GitHubDirectoryError extends Error {
+  readonly isDirectory = true;
+  constructor(owner: string, repo: string, path: string) {
+    super(
+      `Path '${path}' in '${owner}/${repo}' is a directory or non-file object and cannot be previewed.`
+    );
+    this.name = 'GitHubDirectoryError';
+  }
+}
+
+export class GitHubBinaryFileError extends Error {
+  readonly isBinary = true;
+  constructor(owner: string, repo: string, path: string) {
+    super(`Binary file '${path}' in '${owner}/${repo}' cannot be previewed in text mode.`);
+    this.name = 'GitHubBinaryFileError';
+  }
+}
+
+function isBinaryBuffer(buf: Buffer): boolean {
+  const sampleLen = Math.min(buf.length, 8192);
+  if (sampleLen === 0) return false;
+
+  let controlCount = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    const byte = buf[i];
+    if (byte === 0x00) {
+      return true;
+    }
+    if (
+      (byte < 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0d && byte !== 0x0c && byte !== 0x08) ||
+      byte === 0x7f
+    ) {
+      controlCount++;
+    }
+  }
+
+  return controlCount / sampleLen > 0.1;
 }
 
 export interface RawGitTreeItem {
@@ -291,11 +331,11 @@ export class GitHubService {
     path: string,
     ref?: string
   ): Promise<LandmarkContent> {
-    // Sanitize path against directory traversal
-    const normalizedPath = path.replace(/^\/+/, '').replace(/\.\.\//g, '');
+    const normalizedPath = validateLandmarkPath(path);
+    const encodedPath = normalizedPath.split('/').map(encodeURIComponent).join('/');
     const query = ref ? `?ref=${encodeURIComponent(ref)}` : '';
     const res = await this.fetchGitHub(
-      `/repos/${owner}/${repo}/contents/${encodeURIComponent(normalizedPath)}${query}`
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}${query}`
     );
 
     if (res.status === 404) {
@@ -308,34 +348,103 @@ export class GitHubService {
     }
 
     const data = (await res.json()) as any;
+    if (Array.isArray(data) || (data && typeof data.type === 'string' && data.type !== 'file')) {
+      throw new GitHubDirectoryError(owner, repo, normalizedPath);
+    }
+
     const size = typeof data.size === 'number' ? data.size : 0;
     const name = data.name || normalizedPath.split('/').pop() || 'file';
 
+    const buildTruncatedPayload = (reportedSize: number): LandmarkContent => ({
+      path: normalizedPath,
+      name,
+      size: reportedSize,
+      content: `[File size (${(reportedSize / 1024).toFixed(1)} KB) exceeds display limit of ${MAX_FILE_SIZE_BYTES / 1024} KB]`,
+      encoding: 'utf-8',
+      isTruncated: true,
+    });
+
     if (size > MAX_FILE_SIZE_BYTES) {
-      return {
-        path: normalizedPath,
-        name,
-        size,
-        content: `[File size (${(size / 1024).toFixed(1)} KB) exceeds display limit of ${MAX_FILE_SIZE_BYTES / 1024} KB]`,
-        encoding: 'utf-8',
-        isTruncated: true,
-      };
+      return buildTruncatedPayload(size);
     }
 
     let content = '';
     if (data.encoding === 'base64' && typeof data.content === 'string') {
-      content = Buffer.from(data.content, 'base64').toString('utf-8');
+      const buf = Buffer.from(data.content, 'base64');
+      if (buf.byteLength > MAX_FILE_SIZE_BYTES) {
+        return buildTruncatedPayload(buf.byteLength);
+      }
+      if (isBinaryBuffer(buf)) {
+        throw new GitHubBinaryFileError(owner, repo, normalizedPath);
+      }
+      content = buf.toString('utf-8');
     } else if (typeof data.content === 'string') {
+      const buf = Buffer.from(data.content, 'utf-8');
+      if (buf.byteLength > MAX_FILE_SIZE_BYTES) {
+        return buildTruncatedPayload(buf.byteLength);
+      }
+      if (isBinaryBuffer(buf)) {
+        throw new GitHubBinaryFileError(owner, repo, normalizedPath);
+      }
       content = data.content;
-    } else if (data.download_url) {
-      // Fallback: fetch raw if content not returned directly with bounded timeout
+    } else if (typeof data.download_url === 'string' && data.download_url.length > 0) {
+      const downloadUrl = new URL(data.download_url);
+      if (downloadUrl.protocol !== 'https:' && downloadUrl.protocol !== 'http:') {
+        throw new GitHubApiError('Unsupported download URL protocol.', 400);
+      }
+
       const fallbackController = new AbortController();
       const timer = setTimeout(() => fallbackController.abort(), 10000);
       if (typeof timer.unref === 'function') timer.unref();
       try {
-        const rawRes = await fetch(data.download_url, { signal: fallbackController.signal });
-        if (rawRes.ok) {
-          content = await rawRes.text();
+        const rawRes = await fetch(downloadUrl.toString(), { signal: fallbackController.signal });
+        if (!rawRes.ok) {
+          throw new GitHubApiError(`Failed to download raw file content (${rawRes.status}).`, rawRes.status);
+        }
+
+        const contentLengthHeader = rawRes.headers.get('content-length');
+        if (contentLengthHeader) {
+          const parsedLen = Number.parseInt(contentLengthHeader, 10);
+          if (Number.isFinite(parsedLen) && parsedLen > MAX_FILE_SIZE_BYTES) {
+            await rawRes.body?.cancel().catch(() => {});
+            fallbackController.abort();
+            return buildTruncatedPayload(parsedLen);
+          }
+        }
+
+        if (rawRes.body) {
+          const reader = rawRes.body.getReader();
+          const chunks: Buffer[] = [];
+          let totalBytes = 0;
+
+          for (let next = await reader.read(); !next.done; next = await reader.read()) {
+            const value = next.value;
+            if (value) {
+              totalBytes += value.byteLength;
+              if (totalBytes > MAX_FILE_SIZE_BYTES) {
+                await reader.cancel().catch(() => {});
+                fallbackController.abort();
+                return buildTruncatedPayload(totalBytes);
+              }
+              chunks.push(Buffer.from(value));
+            }
+          }
+
+          const buf = Buffer.concat(chunks);
+          if (isBinaryBuffer(buf)) {
+            throw new GitHubBinaryFileError(owner, repo, normalizedPath);
+          }
+          content = buf.toString('utf-8');
+        } else {
+          const arrayBuf = await rawRes.arrayBuffer();
+          const buf = Buffer.from(arrayBuf);
+          if (buf.byteLength > MAX_FILE_SIZE_BYTES) {
+            return buildTruncatedPayload(buf.byteLength);
+          }
+          if (isBinaryBuffer(buf)) {
+            throw new GitHubBinaryFileError(owner, repo, normalizedPath);
+          }
+          content = buf.toString('utf-8');
         }
       } finally {
         clearTimeout(timer);
@@ -349,6 +458,7 @@ export class GitHubService {
       content,
       encoding: 'utf-8',
       isTruncated: false,
+      isBinary: false,
     };
   }
 }
