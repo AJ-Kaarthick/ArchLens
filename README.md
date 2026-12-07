@@ -10,7 +10,7 @@ ArchLens is an open-source platform that enables developers, contributors, and t
 
 **Current Status:** ArchLens v1.0.0 — Production Ready.
 
-ArchLens features a fully functional, deterministic repository analysis engine, paired with an optional, grounded AI reasoning layer, intelligent code chunking with dual-mode vector search (PostgreSQL `pgvector` with relational cosine fallback), a refined, accessible React developer explorer, an optional host execution and live preview subsystem (disabled by default in production), production-ready Drizzle migrations, in-memory rate limiting, and unprivileged Docker containerization.
+ArchLens features a fully functional, deterministic repository analysis engine (with evidence-linked *Start Here* reading guidance and commit-pinned Interactive Landmark Code Peek), paired with an optional, grounded AI reasoning layer with multi-tier fallback, intelligent code chunking with hybrid/semantic/lexical search (`pgvector` with relational cosine and lexical fallbacks), a refined, accessible React developer explorer, an optional host execution and live preview subsystem (`ENABLE_UNSAFE_DEV_SANDBOX=false` by default across all environments), production-ready Drizzle migrations, in-memory rate limiting, and unprivileged Docker containerization.
 
 ---
 
@@ -22,7 +22,7 @@ Gaining a quick, accurate mental model of a new or unfamiliar repository is trad
 - **Environment friction:** Requiring specific language toolchains, SDK versions, or container daemons just to evaluate a project.
 - **AI hallucination risks:** Off-the-shelf LLMs routinely guess project dependencies, hallucinate outdated patterns, and misstate repository structures when ungrounded.
 
-ArchLens solves this by establishing a **factual, deterministic baseline** as its primary product. It analyzes the actual repository tree, parses package manifests, extracts framework versions, detects monorepo layouts, categorizes file types, and calculates exact language metrics before any AI reasoning occurs. AI reasoning is an optional enhancement strictly constrained to explaining verified facts with verifiable evidence citations audited by `EvidenceValidator`. Semantic retrieval augments reasoning by locating relevant code slices without altering structural facts. Host-process execution is restricted and disabled by default in production deployments.
+ArchLens solves this by establishing a **factual, deterministic baseline** as its primary product. It analyzes the actual repository tree, parses package manifests, extracts framework versions, detects monorepo layouts, categorizes file types, generates an evidence-linked *Start Here* reading order, supports commit-pinned Landmark Code Peek, and calculates exact language metrics before any AI reasoning occurs. All core deterministic features—repository analysis, architectural landmarks, *Start Here* reading guidance, Code Peek, and baseline lexical/tree search—work completely without any AI provider (`AI_DISABLED=true` or `AI_PROVIDER=none`). AI reasoning is an optional enhancement strictly constrained to explaining verified facts with verifiable evidence citations audited by `EvidenceValidator`. Semantic retrieval augments reasoning by locating relevant code slices without altering structural facts. Host-process execution is restricted and disabled by default across all environments (`ENABLE_UNSAFE_DEV_SANDBOX=false`).
 
 ---
 
@@ -33,16 +33,18 @@ ArchLens solves this by establishing a **factual, deterministic baseline** as it
 - **Rate-Limit Resilience:** Transparently detects GitHub API 403/429 limits, calculates exact reset timestamps from response headers, and returns structured recovery instructions.
 - **Deterministic Tech Stack Detection:** Accurately extracts dependencies, build systems, styling engines, test runners, and database libraries from manifests (`package.json`, `Cargo.toml`, `go.mod`, `pyproject.toml`, etc.) with confidence levels and source evidence.
 - **Architecture Pattern Detection:** Automatically identifies monorepo tools (`pnpm`, `Turborepo`, `Nx`, `Lerna`), workspace packages, client-server separation, layered service directories, and primary entrypoints.
-- **Hardened Entrypoint & Landmark Detection:** Explicitly excludes test fixtures, mocks, and test directories (`fixtures/`, `__fixtures__/`, `__mocks__/`, `tests/`) from being classified as primary entrypoints or production landmarks, ensuring monorepos like `facebook/react` accurately surface real package entrypoints (`packages/react/index.js`, etc.).
+- **Hardened Entrypoint, Landmark & Multi-Repo Analyzer Detection:** Explicitly excludes test fixtures, mocks, barrel files, and test directories (`fixtures/`, `__fixtures__/`, `__mocks__/`, `tests/`) from being classified as primary entrypoints or production landmarks, deduplicates workspace globs, and refines Python/Go/Rust ecosystem guidance so both single-package repos and monorepos like `facebook/react` surface real entrypoints (`packages/react/index.js`, etc.).
+- **Evidence-Linked *Start Here: Recommended Reading Order*:** Generates a deterministic `architecture.readingGuidance` sequence grounded in verified manifest declarations, repository structure, and language conventions (`evidence` and `evidenceSource`).
+- **Commit-Pinned Interactive Landmark Navigation & Bounded Code Peek:** Opens landmarks and reading-order steps pinned to the analyzed `commitSha` in `LandmarkViewer` with Prev/Next reading-order stepping, bounded excerpt retrieval (`mode`, `startLine`, `maxLines`), line-number gutters, Semantic Search line highlighting, and dependency-free pure-React lexical syntax highlighting.
 - **Structural Metrics:** Computes language breakdowns, file category distributions, total bytes, and identifies top 10 largest files.
-- **Semantic Code Retrieval & Search:** Line-aware chunking engine (50 lines per chunk, 10-line overlap) for source, doc, and config files with metadata filtering (category and limit in the UI; pathPrefix at the API level), similarity score ranking, and execution timing—operating purely on indexed text slices without executing repository code.
-- **Dual-Mode Vector Persistence:** PostgreSQL `code_chunks` table supporting native `pgvector` (HNSW cosine distance) when the extension is available, with an automatic, zero-crash relational and in-memory cosine similarity fallback.
-- **Embedding Provider Abstraction:** Flexible backend interface (`IEmbeddingProvider`) supporting Google Gemini (`gemini-embedding-2` via `@google/genai`) and a deterministic `MockEmbeddingProvider` for 100% offline development and testing without API keys.
-- **Grounded AI Explanation Layer:** Generates fact-backed architectural explanations across four distinct topics: Repository Overview, Architecture & Patterns, Tech Stack Synergy, and Runtime Entrypoints, augmented by relevant semantic code slices. `EvidenceValidator` remains strictly authoritative over all retrieved context and generated claims.
+- **Semantic, Hybrid & Lexical Code Retrieval:** Line-aware chunking engine (50 lines per chunk, 10-line overlap) for source, doc, and config files with `lexical`, `semantic`, and `hybrid` search modes, metadata filtering (category and limit in the UI; `pathPrefix` at the API level), similarity score ranking, and execution timing—operating purely on indexed text slices without executing repository code.
+- **Multi-Tier Search & Vector Persistence:** PostgreSQL `code_chunks` table supporting native `pgvector` (HNSW cosine distance) when the extension is available, with automatic relational in-memory cosine fallback and chunk/tree lexical fallbacks (`chunk_lexical`, `unindexed_tree`) when embeddings are unavailable or unindexed.
+- **Embedding Provider Abstraction:** Flexible backend interface (`IEmbeddingProvider`) supporting Google Gemini (`gemini-embedding-2` via `@google/genai`), a deterministic `MockEmbeddingProvider` for offline development and testing, and `DisabledEmbeddingProvider` when `AI_DISABLED=true` or `EMBEDDING_PROVIDER=none`.
+- **Grounded AI Explanation Layer:** Generates fact-backed architectural explanations across four distinct topics: Repository Overview, Architecture & Patterns, Tech Stack Synergy, and Runtime Entrypoints, augmented by relevant semantic code slices and asynchronous in-process job execution (`ExplanationRunner`). `EvidenceValidator` remains strictly authoritative over all retrieved context and generated claims.
 - **Evidence Citations:** Every AI explanation includes verifiable citations pointing directly to real manifests, landmark files, dependencies, entrypoints, and structural metrics with one-click modal previews.
 - **Prompt-Injection Defense:** Untrusted repository content (README, description, and retrieved code chunks) is bounded, sanitized, and isolated inside `<untrusted_content>` tags, preventing malicious repository instructions from subverting AI reasoning.
-- **AI Provider Abstraction:** Backend interface (`IAIProvider`) supporting Google Gemini (`gemini-3.8-flash`) and a deterministic `MockAIProvider`.
-- **PostgreSQL Explanation Caching:** Explanations are cached in `ai_explanations` keyed on `(analysis_id, topic, target)` for instant, zero-token replay with transparent cache hit indicators.
+- **Resilient AI Provider Abstraction & Failover:** `IAIProvider` wrapped by `ResilientFallbackProvider` and per-provider `CircuitBreaker` instances, supporting Google Gemini (`gemini-3.8-flash` primary, `gemini-3.6-flash` default fallback, optional blank tertiary, single-key fallback reuse, conditional `thinkingConfig`, and `404` `model_not_found` circuit-breaker tripping), independent `OpenAICompatibleProvider` fallback (verified via deterministic mock HTTP tests, not against a live independent provider), deterministic `MockAIProvider`, and `DisabledAIProvider` (`AI_DISABLED=true` / `AI_PROVIDER=none`).
+- **PostgreSQL Explanation Caching:** Explanations are cached in `ai_explanations` keyed on `(repository_id, commit_sha, topic, target, prompt_version)` for zero-token replay with transparent cache hit indicators.
 - **Client-Agnostic Sandboxed Execution:** Reusable backend execution engine in `apps/api` and contracts in `packages/shared`, consumable identically by ArchLens Web, future VS Code extensions, and future browser extensions.
 - **Initial Hardened Profiles:** Pluggable execution currently supporting `node-script` (standalone JavaScript/Node scripts) and `static-web` (HTML/CSS/JS frontend preview).
 - **Zero Host Secret Leakage:** Child execution runs in a stripped, sanitized environment (`SAFE_ENV`: `PATH`, `NODE_ENV=production`, `HOME=/tmp`) that completely excludes all host credentials (`GITHUB_TOKEN`, `GEMINI_API_KEY`, `DATABASE_URL`).
@@ -52,11 +54,11 @@ ArchLens solves this by establishing a **factual, deterministic baseline** as it
 - **Isolated Static Web Live Previews:** Serves static web previews with strict Content Security Policy (`default-src 'self'`), MIME type resolution, path traversal defense, and isolated iframe sandboxing.
 - **Structured Refusal Taxonomy:** Deny-by-default execution policy that safely refuses unsupported languages (Python, Go, Rust, Java, etc.) or missing entrypoints with structured refusal reasons (`unsupported_runtime`, `missing_entrypoint`, etc.).
 - **Execution History Logging:** PostgreSQL `repository_executions` logs execution ID, profile, status, exit code, duration, refusal reasons, and timestamps.
-- **Fastify REST API:** Synchronous endpoints for analysis (`POST /api/analyze`), latest snapshot (`GET /api/repositories/:owner/:repo/latest`), landmark previews (`GET /api/repositories/:owner/:repo/landmark-content`), AI explanations (`POST /api/repositories/:owner/:repo/explain`), semantic search (`POST /api/repositories/:owner/:repo/search`), execution eligibility (`GET /api/repositories/:owner/:repo/eligibility`), execution (`POST /api/repositories/:owner/:repo/execute`), and live preview (`GET /api/preview/:executionId/*`).
+- **Fastify REST API:** Synchronous and status-polled endpoints for server capabilities (`GET /api/capabilities`), analysis (`POST /api/analyze`), recent repos (`GET /api/repositories/recent`), latest snapshot (`GET /api/repositories/:owner/:repo/latest`), commit-pinned landmark previews & code peek (`GET /api/repositories/:owner/:repo/landmark-content`), AI explanations & async insights (`POST .../explain`, `GET .../insights/:topic`, `POST .../insights/:topic/retry`), search & background indexing (`POST .../search`, `POST .../index`, `GET .../index-status`), and opt-in execution/preview (`GET .../eligibility`, `POST .../execute`, `GET /api/preview/:executionId/*` when `ENABLE_UNSAFE_DEV_SANDBOX=yes`).
 - **Reusable UI Component System:** Clean, zero-dependency design primitives (`Button`, `Card`, `Badge`, `Input`, `Select`, `Skeleton`, `EmptyState`) built directly with Tailwind CSS and Lucide React.
 - **Polished Developer Experience & Onboarding:** Persistent application shell, 3-pillar architectural onboarding guide for new visitors, and one-click quick presets (`fastify/fastify`, `facebook/react`, `gin-gonic/gin`, `tokio-rs/tokio`, `tiangolo/fastapi`).
-- **Interactive Web Runner UI:** `Run & Preview` tab with real-time eligibility evaluation, profile selector, entrypoint dropdown, argument input, timeout selector, execution metadata bar, dark monospace console output, and responsive live iframe preview.
-- **Refined Explorer Views:** Collapsible folder file tree with search filtering, accessible modal landmark viewer with background backdrop click and Escape-key dismiss, stacked language composition bar with tooltips, and categorized tech stack cards.
+- **Interactive Web Runner UI:** `Run & Preview` tab (shown only when `capabilities.execution` is enabled) with real-time eligibility evaluation, profile selector, entrypoint dropdown, argument input, timeout selector, execution metadata bar, dark monospace console output, and responsive live iframe preview.
+- **Refined Explorer & Code Peek Views:** Evidence-linked *Start Here* reading guidance in `ArchitectureView`, collapsible folder file tree with search filtering, commit-pinned `LandmarkViewer` modal with Prev/Next stepping, bounded excerpt vs. full-file loading, line numbers, pure-React syntax highlighting, and backdrop/Escape-key dismissal, stacked language composition bar with tooltips, and categorized tech stack cards.
 - **Semantic Search Polish & Transparency:** Query clear button, category filter dropdown, limit selector, snippet copy buttons, similarity score badges, and a collapsible disclosure drawer explaining the local "Relational Cosine Fallback" mode.
 - **Accessible & Responsive Architecture:** Full WAI-ARIA tab semantics (`role="tablist"`, `role="tab"`, `role="tabpanel"`), visible focus rings, `prefers-reduced-motion` compliance, and smooth horizontal tab scrolling verified across mobile, tablet, and desktop viewports.
 
@@ -110,7 +112,7 @@ Categorization & Landmarks                         Tech Stack Detection         
 | **Frontend**               | React 18, Vite 4, Tailwind CSS, Lucide React, `react-markdown`                    |
 | **Backend**                | Node.js 20+, Fastify 4, `@fastify/cors`, `postgres.js`                            |
 | **Database & Vector**      | PostgreSQL 16 (`pgvector` + relational cosine fallback), Drizzle ORM, Drizzle Kit |
-| **Embeddings & AI**        | `@google/genai` (`gemini-embedding-2`, `gemini-3.8-flash`), Mock Providers        |
+| **Embeddings & AI**        | `@google/genai` (`gemini-embedding-2`, `gemini-3.8-flash` / `gemini-3.6-flash`), `OpenAICompatibleProvider` (mock-HTTP verified), Mock & Disabled Providers |
 | **Contracts & Validation** | Zod 3, TypeScript 5 (Strict Mode, ESM)                                            |
 | **Workspace & Tooling**    | `pnpm` workspaces, Vitest, ESLint, Prettier                                       |
 
@@ -124,9 +126,9 @@ Categorization & Landmarks                         Tech Stack Detection         
   - Go: `go.mod` (modules, frameworks, ORMs)
   - Python: `pyproject.toml`, `requirements.txt`
 - **File Categorization:** Automated classification into `source`, `test`, `config`, `doc`, `asset`, `ci`, and `other`.
-- **Landmark Recognition:** Identifies project documentation (`README.md`, `LICENSE`), configuration manifests, and primary entrypoints (`src/index.ts`, `main.go`, `server.ts`, `App.tsx`, etc.).
-- **Monorepo Detection:** `pnpm-workspace.yaml`, `turbo.json`, `nx.json`, `lerna.json`, and npm/yarn workspaces.
-- **Semantic Code Search:** Line-aware chunk indexing with cosine similarity ranking, pathPrefix, and category filtering.
+- **Landmark & Reading Guidance Recognition:** Identifies project documentation (`README.md`, `LICENSE`), configuration manifests, and primary entrypoints (`src/index.ts`, `main.go`, `server.ts`, `App.tsx` when supported by project structure/config), generating an evidence-linked *Start Here* reading order (`readingGuidance`).
+- **Monorepo Detection:** `pnpm-workspace.yaml`, `turbo.json`, `nx.json`, `lerna.json`, and npm/yarn workspaces with deduplicated workspace packages and barrel/config noise filtering.
+- **Semantic, Hybrid & Lexical Code Search:** Line-aware chunk indexing with `lexical`, `semantic`, and `hybrid` modes, `pathPrefix` and `category` filtering, and graceful fallbacks.
 
 ---
 
@@ -148,7 +150,7 @@ pnpm install
 
 ### 2. Start PostgreSQL
 
-Using Docker (Standard PostgreSQL with relational fallback):
+Using Docker with native `pgvector` support (recommended, matching `docker-compose.yml` host port `5433` -> `5432`):
 
 ```bash
 docker run -d \
@@ -156,11 +158,11 @@ docker run -d \
   -e POSTGRES_USER=postgres \
   -e POSTGRES_PASSWORD=postgres \
   -e POSTGRES_DB=archlens \
-  -p 5432:5432 \
-  postgres:16-alpine
+  -p 127.0.0.1:5433:5432 \
+  pgvector/pgvector:pg16
 ```
 
-_Or with native `pgvector` support:_
+_Or with standard PostgreSQL (relational cosine fallback):_
 
 ```bash
 docker run -d \
@@ -168,8 +170,8 @@ docker run -d \
   -e POSTGRES_USER=postgres \
   -e POSTGRES_PASSWORD=postgres \
   -e POSTGRES_DB=archlens \
-  -p 5432:5432 \
-  pgvector/pgvector:pg16
+  -p 127.0.0.1:5433:5432 \
+  postgres:16-alpine
 ```
 
 ### 3. Configure Environment Variables
@@ -184,25 +186,30 @@ ArchLens automatically loads `apps/api/.env` at backend startup. In production o
 
 The backend accepts the following optional environment variables:
 
-| Variable                 | Description                                                                                                   | Default                                                |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `DATABASE_URL`           | PostgreSQL connection string                                                                                  | `postgres://postgres:postgres@localhost:5432/archlens` |
-| `GITHUB_TOKEN`           | Optional GitHub Personal Access Token (server-side only) to increase REST rate limits from 60 to 5,000 req/hr | _None_                                                 |
-| `GEMINI_API_KEY`         | Optional Google Gemini API key (server-side only). When omitted, ArchLens uses Mock providers gracefully      | _None_                                                 |
-| `AI_PROVIDER`            | AI explanation provider override (`gemini` or `mock`). Defaults to `gemini` if API key set, else `mock`       | `gemini` (if key set) / `mock`                         |
-| `GEMINI_MODEL`           | Gemini generation model name                                                                                  | `gemini-3.8-flash`                                     |
-| `GEMINI_FALLBACK_API_KEY`| Optional secondary Gemini project API key for automatic retry fallback on transient 503/429 outages         | _None_                                                 |
-| `GEMINI_FALLBACK_MODEL`  | Gemini fallback generation model name                                                                         | `gemini-3.7-flash`                                     |
-| `GEMINI_TERTIARY_API_KEY`| Optional tertiary Gemini project API key for additional model/project fallback tier                          | _None_                                                 |
-| `GEMINI_TERTIARY_MODEL`  | Gemini tertiary fallback generation model name                                                                | `gemini-3.6-flash`                                     |
-| `GEMINI_THINKING_LEVEL`  | Thinking level for Gemini 3.x Flash (`LOW`, `MEDIUM`, `HIGH`) to control latency vs internal reasoning tokens  | `LOW`                                                  |
-| `EMBEDDING_PROVIDER`     | Embedding provider override (`gemini` or `mock`). Defaults to `gemini` if API key set, else `mock`            | `gemini` (if key set) / `mock`                         |
-| `GEMINI_EMBEDDING_MODEL` | Gemini text embedding model name                                                                              | `gemini-embedding-2`                                   |
-| `PORT`                   | API server port                                                                                               | `3000`                                                 |
-| `HOST`                   | API server host interface                                                                                     | `0.0.0.0`                                              |
+| Variable                    | Description                                                                                                                | Default                                                |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `DATABASE_URL`              | PostgreSQL connection string (matches `docker-compose.yml` host port `5433`)                                               | `postgres://postgres:postgres@localhost:5433/archlens` |
+| `GITHUB_TOKEN`              | Optional GitHub Personal Access Token (server-side only) to increase REST rate limits from 60 to 5,000 req/hr              | _None_                                                 |
+| `AI_DISABLED`               | Set to `'true'` to disable AI insights and embeddings regardless of API key presence                                       | `false`                                                |
+| `GEMINI_API_KEY`            | Optional Google Gemini API key (server-side only). When omitted, ArchLens uses Mock providers gracefully                   | _None_                                                 |
+| `AI_PROVIDER`               | AI explanation provider override (`gemini`, `openai`, `mock`, `none`). Auto-detects when blank                             | Auto-detect                                            |
+| `GEMINI_MODEL`              | Primary Gemini generation model name                                                                                       | `gemini-3.8-flash`                                     |
+| `GEMINI_FALLBACK_API_KEY`   | Optional secondary Gemini project API key for fallback tier                                                                | _None_                                                 |
+| `GEMINI_FALLBACK_MODEL`     | Gemini fallback generation model name (reuses primary key when distinct and `GEMINI_FALLBACK_API_KEY` is unset)            | `gemini-3.6-flash`                                     |
+| `GEMINI_TERTIARY_API_KEY`   | Optional tertiary Gemini project API key for third-tier fallback                                                           | _None_                                                 |
+| `GEMINI_TERTIARY_MODEL`     | Optional tertiary Gemini fallback model name (blank/disabled unless explicitly configured)                                 | _Blank (disabled)_                                     |
+| `GEMINI_THINKING_LEVEL`     | Thinking level for Gemini (`LOW`, `MEDIUM`, `HIGH`), or `'OFF'`, `'NONE'`, or blank to omit `thinkingConfig`               | `LOW`                                                  |
+| `AI_FALLBACK_BASE_URL`      | Independent OpenAI-compatible fallback base URL (alias: `OPENAI_BASE_URL`)                                                 | `https://api.openai.com/v1`                            |
+| `AI_FALLBACK_API_KEY`       | Independent OpenAI-compatible fallback API key (alias: `OPENAI_API_KEY`)                                                   | _None_                                                 |
+| `AI_FALLBACK_MODEL`         | Independent OpenAI-compatible fallback model name (alias: `OPENAI_MODEL`)                                                  | `gpt-4o-mini`                                          |
+| `EMBEDDING_PROVIDER`        | Embedding provider override (`gemini`, `mock`, `none`). Auto-detects when blank                                            | Auto-detect                                            |
+| `GEMINI_EMBEDDING_MODEL`    | Gemini text embedding model name                                                                                           | `gemini-embedding-2`                                   |
+| `ENABLE_UNSAFE_DEV_SANDBOX` | Opt-in flag for host-process sandbox execution and preview routes (disabled by default across all environments)            | `false`                                                |
+| `PORT`                      | API server port                                                                                                            | `3000`                                                 |
+| `HOST`                      | API server host interface                                                                                                  | `0.0.0.0`                                              |
 
 > [!NOTE]
-> `GITHUB_TOKEN`, `GEMINI_API_KEY`, `GEMINI_FALLBACK_API_KEY`, and `GEMINI_TERTIARY_API_KEY` are strictly consumed server-side inside `apps/api`. They are never bundled, passed, or exposed to `apps/web` or `packages/shared`. When `GEMINI_API_KEY` is omitted, ArchLens runs 100% offline with `MockAIProvider` and `MockEmbeddingProvider`.
+> `GITHUB_TOKEN`, `GEMINI_API_KEY`, `GEMINI_FALLBACK_API_KEY`, `GEMINI_TERTIARY_API_KEY`, and `AI_FALLBACK_API_KEY` are strictly consumed server-side inside `apps/api`. They are never bundled, passed, or exposed to `apps/web` or `packages/shared`. When `GEMINI_API_KEY` is omitted, ArchLens runs 100% offline with `MockAIProvider` and `MockEmbeddingProvider`; when `AI_DISABLED=true` or `AI_PROVIDER=none`, deterministic analysis, *Start Here* reading guidance, Code Peek, and lexical search continue working with AI disabled.
 
 ### 4. Run Database Migrations
 
@@ -265,7 +272,7 @@ docker compose down
 ```
 
 > [!NOTE]
-> `docker-compose.yml` is designed for **local production simulation and verification**, not cloud orchestration. Database migrations run via a dedicated one-shot container (`migrator`) before the API starts. Sandbox execution defaults to disabled (`ENABLE_SANDBOX=false`).
+> `docker-compose.yml` is designed for **local production simulation and verification**, not cloud orchestration. It uses `pgvector/pgvector:pg16` (mapped to `127.0.0.1:5433->5432`), runs database migrations via a dedicated one-shot container (`migrator`) before the API starts, and keeps sandbox execution disabled by default (`ENABLE_UNSAFE_DEV_SANDBOX=false`).
 
 ---
 
@@ -311,17 +318,25 @@ Retrieves the most recent analysis record.
 - **Response (200):** `AnalysisResult`
 - **Error (404):** No analysis found.
 
+### `GET /api/capabilities`
+
+Reports active optional server capabilities (`{ ai, execution, semanticIndex }`). Respects `AI_DISABLED=true`, `AI_PROVIDER=none`, `EMBEDDING_PROVIDER=none`, and `ENABLE_UNSAFE_DEV_SANDBOX`.
+
+### `GET /api/repositories/recent`
+
+Lists recently analyzed repositories (`?limit=10`).
+
 ### `GET /api/repositories/:owner/:repo/latest`
 
 Path-parameter variant of latest analysis retrieval.
 
 ### `GET /api/repositories/:owner/:repo/landmark-content`
 
-Safely reads bounded content for a specific repository file (e.g. `README.md`).
+Safely reads bounded full or excerpt content for a specific repository file (e.g. `README.md` or a *Start Here* landmark), pinned to the analyzed commit SHA when passed.
 
-- **Query Parameters:** `?path=:filePath&ref=:branchOrSha`
-- **Response (200):** `{ path, name, size, content, encoding, isTruncated }`
-- **Security:** Directory traversal (`..`) is strictly blocked.
+- **Query Parameters:** `?path=:filePath&ref=:branchOrSha&mode=excerpt|full&startLine=1&maxLines=120`
+- **Response (200):** `{ path, name, size, content, encoding, isTruncated, ref?, startLine?, endLine?, totalLines?, excerptTruncated?, isBinary?, language? }`
+- **Security:** Owner/repo, git refs, and segments (`..` traversal) are validated (`400`), directories return `422`, and binary assets return `415`.
 
 ### `POST /api/repositories/:owner/:repo/explain`
 
@@ -331,9 +346,13 @@ Generates or retrieves a cached grounded AI explanation for an analyzed reposito
 - **Response (200):** `ExplainResponse` (summary, markdown explanation, key takeaways, grounded evidence citations, cache status)
 - **Caching:** Automatically cached in PostgreSQL; repeated requests return immediately at zero token cost.
 
+### `GET /api/repositories/:owner/:repo/insights/:topic` & `POST .../retry`
+
+Status-based asynchronous insight endpoint (`ready`, `pending`, `failed`, or `disabled` when AI is disabled/unconfigured) backed by in-process `ExplanationRunner`, plus explicit retry scheduling with backoff protection.
+
 ### `POST /api/repositories/:owner/:repo/search`
 
-Executes semantic search over repository code chunks with vector or cosine similarity ranking.
+Executes `lexical`, `semantic`, or `hybrid` search over repository code chunks with vector, cosine, or lexical ranking.
 
 - **Payload:**
   ```json
@@ -341,7 +360,8 @@ Executes semantic search over repository code chunks with vector or cosine simil
     "query": "postgres connection pool drizzle",
     "limit": 5,
     "pathPrefix": "apps/api",
-    "category": "source"
+    "category": "source",
+    "mode": "hybrid"
   }
   ```
 - **Response (200):** `SearchResponse`
@@ -362,11 +382,17 @@ Executes semantic search over repository code chunks with vector or cosine simil
     ],
     "totalMatches": 1,
     "durationMs": 18,
-    "fallback": false
+    "fallback": false,
+    "engine": "pgvector_hnsw",
+    "mode": "hybrid"
   }
   ```
-- **Dual-Mode:** Returns native `pgvector` HNSW distance when available, or relational in-memory cosine ranking fallback transparently.
+- **Multi-Mode Fallbacks:** Supports native `pgvector_hnsw` when available, `relational_cosine` fallback when `vector` extension is absent, and `chunk_lexical` / `unindexed_tree` fallbacks when embeddings are unavailable or the repository is not yet indexed.
 - **UI vs. API Capabilities:** The REST API supports `pathPrefix` filtering (e.g. `apps/api`), whereas the current web UI provides query input, category filtering (`source`, `doc`, `config`), and result limit controls (`3`, `5`, `10`, `20`).
+
+### `POST /api/repositories/:owner/:repo/index` & `GET .../index-status`
+
+Triggers asynchronous background chunking/embedding indexing (`202` queued or `200` already ready) and reports indexing progress (`not_indexed | indexing | ready | failed`).
 
 ### `GET /health`, `GET /health/liveness`, `GET /health/readiness`
 
@@ -382,11 +408,11 @@ Standardized health probes for container orchestration and monitoring:
 - **Tree Size Bound:** Max 10,000 items. Repositories exceeding this bound or returning a truncated tree are rejected to prevent memory pressure.
 - **Landmark File Size Bound:** Max 256 KB. Files larger than 256 KB have their content truncated in previews.
 - **Chunking Bounds:** Max 100 candidate files and max 500 chunks per repository snapshot. Chunks are 50 lines with 10-line overlap.
-- **Execution Model:** Synchronous REST execution. Bounded repository workloads and expected deployment scale remain synchronously bounded by explicit HTTP/request/resource limits without requiring background queue infrastructure.
+- **Execution Model:** Bounded ingestion and analysis run synchronously via REST, while AI insight polling (`ExplanationRunner`) and chunk indexing (`POST .../index`) run in bounded in-process background queues without requiring external Redis/BullMQ infrastructure.
 
 ### Semantic Retrieval & Operational Limitations
 
-1. **Local Development Environment (`Relational Cosine Fallback`):** The default local Docker development environment (`postgres:16-alpine`) does not have the `pgvector` extension compiled or enabled. As designed, ArchLens automatically activates the relational in-memory cosine fallback, and the web UI displays the status badge **"Relational Cosine Fallback"**.
+1. **Docker Compose vs. Minimal Local PostgreSQL:** `docker-compose.yml` uses `pgvector/pgvector:pg16` (supporting native `pgvector` HNSW search on host port `5433`). When running against a standard PostgreSQL instance without `pgvector` (such as `postgres:16-alpine`), ArchLens automatically falls back to relational in-memory cosine similarity (`Relational Cosine Fallback`), or to `chunk_lexical` / `unindexed_tree` lexical search if embeddings are unavailable or unindexed.
 2. **Intentional Graceful Degradation:** The relational fallback is an intentional development and graceful-degradation mechanism. It must **not** be characterized as computationally or architecturally equivalent to production `pgvector` retrieval with HNSW indexing.
 3. **Deterministic Mock Embeddings:** In offline development, automated CI suites, or when `GEMINI_API_KEY` is omitted, ArchLens uses `MockEmbeddingProvider`. This provider produces deterministic 768-dimensional normalized vectors via token and n-gram hashing. Its retrieval quality is **not** representative of production semantic-search quality.
 4. **Known Retrieval-Quality Limitation:** Under the mock embedding provider and relational cosine fallback, low-confidence, broad, or unrelated search queries may still return results from the indexed chunk set. We make no claim of high semantic accuracy or deep language comprehension under the mock/fallback configuration.
@@ -407,6 +433,7 @@ Standardized health probes for container orchestration and monitoring:
 - **[x] Phase 5:** Product UI/UX refinement, design system primitives, and accessibility hardening.
 - **[x] Phase 6:** Client-agnostic sandboxed repository execution and live preview subsystem.
 - **[x] Phase 7:** Productionization, URL routing, database migrations, resilience, containerization, and CI.
+- **[x] Post-v1 Quality & Resilience (PRs #1–#6):** Audit hardening, independent AI failover verification (deterministic mock HTTP tests), evidence-linked *Start Here* reading order, commit-pinned Landmark Code Peek, multi-repo analyzer hardening, and Gemini model lifecycle / `404` / `AI_DISABLED` hardening.
 - **[ ] Phase 8+:** _Planned_ — Browser extensions and companion desktop applications.
 
 ---

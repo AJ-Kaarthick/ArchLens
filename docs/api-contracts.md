@@ -10,16 +10,22 @@ The shared package exports canonical Zod schemas and inferred TypeScript types:
 
 - `RepoInputSchema`: Validates repository input (`url` or `owner` + `repo`) and normalizes to `{ owner: string, repo: string }`.
 - `RepositoryMetadataSchema`: Canonical repository metadata (stars, forks, description, default branch, timestamps).
-- `AnalysisResultSchema`: Complete analysis result including metadata, tech stack detections, architectural overview, structural metrics, and file tree items.
-- `LandmarkContentSchema`: Bounded file preview data (`path`, `name`, `size`, `content`, `encoding`, `isTruncated`).
+- `ReadingGuidanceRoleSchema`, `ReadingGuidanceEvidenceSourceSchema`, `ReadingGuidanceItemSchema`: Grounded *Start Here* reading order steps with `evidence` and `evidenceSource` (`'manifest' | 'structure' | 'convention'`).
+- `LandmarkSelectionSchema`: Interactive landmark / Code Peek selection metadata including optional reading step and highlight bounds.
+- `AnalysisResultSchema`: Complete analysis result including metadata, `commitSha`, tech stack detections, architectural overview (with `readingGuidance`), structural metrics, and file tree items.
+- `RecentRepositorySchema`: Summary entry returned by `GET /api/repositories/recent`.
+- `LandmarkContentSchema`: Bounded full or excerpt file preview (`path`, `name`, `size`, `content`, `encoding`, `isTruncated`, plus `ref`, `startLine`, `endLine`, `totalLines`, `excerptTruncated`, `isBinary`, `language`).
 - `EvidenceTypeSchema`: Supported grounding evidence categories (`file`, `manifest`, `entrypoint`, `dependency`, `metric`, `pattern`).
 - `EvidenceCitationSchema`: Individual evidence item (`type`, `label`, `reference`, `description`).
 - `ExplainTopicSchema`: Valid AI explanation topics (`overview`, `architecture`, `tech-stack`, `entrypoints`).
-- `ExplainRequestSchema`: Request payload for AI explanations (`topic`, optional `target`).
+- `ExplainRequestSchema`: Request payload for synchronous AI explanations (`topic`, optional `target`).
 - `ExplainResponseSchema`: Complete grounded AI explanation payload with key takeaways, markdown explanation, citations, cache metadata, and provider info.
-- `SearchQuerySchema`: Request payload for semantic search (`query`, `limit`, optional `pathPrefix`, optional `category`).
+- `InsightQuerySchema`, `InsightRetryBodySchema`, `InsightStatusSchema` (`'ready' | 'pending' | 'failed' | 'disabled'`), `InsightResponseSchema`: Asynchronous insight polling and retry contracts.
+- `SearchModeSchema` (`'lexical' | 'semantic' | 'hybrid'`), `SearchQuerySchema`: Request payload for search (`query`, `limit`, optional `pathPrefix`, optional `category`, `mode`, `forceReindex`).
 - `SearchResultItemSchema`: Single ranked chunk search result (`filePath`, `chunkIndex`, `startLine`, `endLine`, `content`, `score`, `language`, `category`).
-- `SearchResponseSchema`: Complete semantic search response (`query`, `results`, `totalMatches`, `durationMs`, `fallback`).
+- `RetrievalEngineSchema`, `FallbackReasonSchema`, `SearchResponseSchema`: Complete search response (`query`, `results`, `totalMatches`, `durationMs`, `fallback`, `engine`, `fallbackReason`, `mode`).
+- `IndexStatusSchema`, `IndexStatusResponseSchema`, `IndexRequestSchema`: Background chunk indexing status and trigger payloads.
+- `ServerCapabilitiesSchema`: Server feature capability flags (`{ ai, execution, semanticIndex }`).
 - `ExecutionProfileSchema`: Supported sandboxed execution profiles (`'node-script'`, `'static-web'`).
 - `ExecutionStatusSchema`: Sandbox execution status (`'success'`, `'failed'`, `'timeout'`, `'refused'`, `'error'`).
 - `RefusalReasonSchema`: Structured execution refusal taxonomy (`'unsupported_runtime'`, `'missing_entrypoint'`, `'unsafe_project'`, `'exceeded_bounds'`, `'timeout'`, `'disabled'`).
@@ -170,29 +176,66 @@ Route-parameter variant of latest analysis retrieval.
 
 ---
 
+### `GET /api/capabilities`
+
+Reports currently active optional subsystems:
+
+```json
+{
+  "ai": true,
+  "execution": false,
+  "semanticIndex": true
+}
+```
+
+- `ai` reflects `AIProviderFactory.isConfigured()` (`false` when `AI_DISABLED=true`, `AI_PROVIDER=none`, or no keys configured).
+- `semanticIndex` reflects `EmbeddingProviderFactory.isConfigured()` (`false` when `AI_DISABLED=true`, `EMBEDDING_PROVIDER=none`, or `GEMINI_API_KEY` is unset).
+- `execution` reflects `isUnsafeDevSandboxEnabled()` (`false` unless `ENABLE_UNSAFE_DEV_SANDBOX=yes`).
+
+---
+
+### `GET /api/repositories/recent`
+
+Lists recently analyzed repositories (`?limit=10`), returning `RecentRepository[]`.
+
+---
+
 ### 4. `GET /api/repositories/:owner/:repo/landmark-content`
 
-Fetches bounded content for a specific landmark file (e.g. `README.md`, `package.json`).
+Fetches bounded full content or a bounded line-range excerpt for a specific landmark file (e.g. `README.md`, `package.json`), commit-pinned when `ref` is provided.
 
 - **Parameters:**
   - `:owner`: Repository owner login
   - `:repo`: Repository name
 - **Query Parameters:**
   - `path` (required): Relative path within repository
-  - `ref` (optional): Git commit SHA or branch name
+  - `ref` (optional): Git commit SHA or branch name (validates via `validateGitRef`)
+  - `mode` (optional): `'excerpt'` or `'full'`
+  - `startLine` (optional): 1-based line offset for bounded Code Peek
+  - `maxLines` (optional): Maximum number of lines to return in excerpt mode
 - **Success Response (`200 OK`):**
   ```json
   {
-    "path": "README.md",
-    "name": "README.md",
+    "path": "src/server.ts",
+    "name": "server.ts",
     "size": 4200,
-    "content": "# Project Title\n\nFull file text...",
+    "content": "import Fastify from 'fastify';\n...",
     "encoding": "utf-8",
-    "isTruncated": false
+    "isTruncated": false,
+    "ref": "a1b2c3d...",
+    "startLine": 1,
+    "endLine": 120,
+    "totalLines": 240,
+    "excerptTruncated": true,
+    "isBinary": false,
+    "language": "typescript"
   }
   ```
-- **Security:** Directory traversal attempts (paths containing `..`) are rejected with `400 Bad Request`.
-- **Truncation:** Files exceeding 256 KB have `isTruncated: true` with a placeholder message.
+- **Error Responses:**
+  - `400 Bad Request`: Invalid owner/repo, invalid `ref`, or directory traversal (`..`) rejected (`ValidationError`).
+  - `415 Unsupported Media Type`: Binary or compiled asset rejected (`BinaryFileNotSupported`).
+  - `422 Unprocessable Entity`: Target path resolves to a directory rather than a file (`NotAFile`).
+- **Truncation:** Full files exceeding 256 KB have `isTruncated: true` with bounded content.
 
 ### 5. `POST /api/repositories/:owner/:repo/explain`
 
@@ -206,12 +249,11 @@ Generates or retrieves a cached grounded AI explanation for a previously analyze
   ```json
   {
     "topic": "overview",
-    "target": "apps/api",
-    "bypassCache": false
+    "target": "apps/api"
   }
   ```
 
-  _(`topic` defaults to `"overview"`. Valid topics: `"overview"`, `"architecture"`, `"tech-stack"`, `"entrypoints"`. `target` is optional. `bypassCache` defaults to `false`; when set to `true`, forces fresh generation and invalidates existing cached row)._
+  _(`topic` defaults to `"overview"`. Valid topics: `"overview"`, `"architecture"`, `"tech-stack"`, `"entrypoints"`. `target` is optional.)_
 
 - **Success Response (`200 OK`):**
   Returns `ExplainResponse`:
@@ -260,9 +302,23 @@ Generates or retrieves a cached grounded AI explanation for a previously analyze
 
 ---
 
+### 5b. `GET /api/repositories/:owner/:repo/insights/:topic`
+
+Status-polled asynchronous AI insight endpoint backed by `ExplanationRunner`. Returns immediately (`200 OK`) with `InsightResponse` (`status: 'ready' | 'pending' | 'failed' | 'disabled'`, optional stale prior-commit `result`, `retryAt`, `error`, and `promptVersion`).
+
+- **Query Parameters:** `target` (optional, max 200 chars), `promptVersion` (1–5, default `1`), `forceRetry` (`'true' | 'false'`).
+
+### 5c. `POST /api/repositories/:owner/:repo/insights/:topic/retry`
+
+Schedules an immediate retry (`forceRetry=true`, respecting cooldown/backoff) and returns `InsightResponse`.
+
+- **Request Body:** `{ "target": "optional", "promptVersion": 1 }`.
+
+---
+
 ### 6. `POST /api/repositories/:owner/:repo/search`
 
-Executes semantic search over indexed code chunks for an analyzed repository.
+Executes `lexical`, `semantic`, or `hybrid` search over repository code chunks (or unindexed tree/landmarks) for an analyzed repository. Strictly read-only; never triggers indexing.
 
 - **Path Parameters:**
   - `owner`: Repository owner login.
@@ -275,15 +331,18 @@ Executes semantic search over indexed code chunks for an analyzed repository.
     "query": "drizzle connection pool postgres",
     "limit": 5,
     "pathPrefix": "apps/api",
-    "category": "source"
+    "category": "source",
+    "mode": "hybrid"
   }
   ```
 
 - **Query Options:**
-  - `query` (required, string, 2-300 chars): Search term or semantic description.
-  - `limit` (optional, integer, 1-20, default: 5): Maximum number of top matches to return.
+  - `query` (required, string, 2–300 chars): Search term or semantic description.
+  - `limit` (optional, integer, 1–20, default: 5): Maximum number of top matches to return.
   - `pathPrefix` (optional, string): Filter results strictly to files matching this path prefix (e.g. `apps/web/src/`).
   - `category` (optional, enum): Filter by file category (`source`, `test`, `config`, `doc`, `ci`, `asset`, `other`).
+  - `mode` (optional, enum): `'lexical' | 'semantic' | 'hybrid'` (defaults to `'hybrid'`).
+  - `forceReindex` (optional, boolean): Accepted by schema for client hint compatibility.
 
 - **Success Response (`200 OK`):**
   Returns `SearchResponse`:
@@ -305,14 +364,17 @@ Executes semantic search over indexed code chunks for an analyzed repository.
     ],
     "totalMatches": 1,
     "durationMs": 18,
-    "fallback": false
+    "fallback": false,
+    "engine": "pgvector_hnsw",
+    "mode": "hybrid"
   }
   ```
 
-- **Dual-Mode Search & Fallback Semantics:**
-  - When `fallback: false`: Results are ranked using native `pgvector` HNSW vector cosine distance (`<=>`).
-  - When `fallback: true`: Results are computed using an exact in-memory vector cosine similarity ranking over serialized embeddings stored in PostgreSQL.
-  - _Operational Note:_ The standard local development container (`postgres:16-alpine`) lacks `pgvector`, so responses in local dev return `fallback: true`. This fallback is an intentional development and graceful-degradation mechanism, not equivalent to production `pgvector` HNSW retrieval. When combined with `MockEmbeddingProvider`, retrieval quality is suitable for offline testing, but broad or low-confidence queries may still return results. Production semantic evaluation requires real embeddings and a `pgvector`-enabled database.
+- **Multi-Mode Search & Fallback Semantics:**
+  - `engine: 'pgvector_hnsw'` (`fallback: false`): Ranked using native `pgvector` HNSW vector cosine distance (`<=>`), provided by `pgvector/pgvector:pg16` in `docker-compose.yml`.
+  - `engine: 'relational_cosine'` (`fallback: true`, `fallbackReason: 'vector_extension_missing'`): Exact in-memory cosine similarity ranking when `vector` extension is absent (e.g. `postgres:16-alpine`).
+  - `engine: 'chunk_lexical'` (`fallbackReason: 'embedding_unavailable'` on semantic/hybrid): Lexical chunk search when embedding generation fails or embeddings are disabled (`AI_DISABLED=true` / `EMBEDDING_PROVIDER=none`).
+  - `engine: 'unindexed_tree'` (`fallback: true`, `fallbackReason: 'not_indexed'`): Fast tree/landmark lexical search when no chunks are indexed yet.
 - **UI vs. API Capabilities:** The REST API accepts optional `pathPrefix` filtering (e.g. `"apps/api"`). The current web UI exposes controls for `query`, `category`, and `limit`, but does not currently expose a dedicated Path Prefix input.
 - **Zero Code Execution:** Semantic search operates purely on indexed static text slices and embeddings. Repository code is never executed.
 
@@ -321,6 +383,11 @@ Executes semantic search over indexed code chunks for an analyzed repository.
   - `404 Not Found`: When the repository has not been analyzed yet via `POST /api/analyze`.
   - `429 Too Many Requests`: When the embedding provider rate limit is exceeded.
   - `500 Internal Server Error`: Sanitized error message on unexpected server failures.
+
+### 6b. `POST /api/repositories/:owner/:repo/index` & `GET .../index-status`
+
+- **`POST .../index`:** Enqueues asynchronous chunking & embedding indexing (`{ "force": false }` optional). Returns `202 Accepted` (`status: 'indexing'`) or `200 OK` (`status: 'ready'`).
+- **`GET .../index-status`:** Returns `IndexStatusResponse` (`{ status: 'not_indexed' | 'indexing' | 'ready' | 'failed', indexedChunks, error?, updatedAt? }`).
 
 ---
 
@@ -356,7 +423,7 @@ Evaluates whether a repository is eligible for sandboxed execution and returns r
 
 ### 8. `POST /api/repositories/:owner/:repo/execute`
 
-Executes an eligible entrypoint in an ephemeral, isolated sandbox environment or prepares a live static preview workspace.
+Executes an eligible entrypoint in an ephemeral, isolated sandbox environment or prepares a live static preview workspace. _(Registered only when `ENABLE_UNSAFE_DEV_SANDBOX=yes`; disabled by default across all environments.)_
 
 - **Request Body:**
   ```json
@@ -364,10 +431,10 @@ Executes an eligible entrypoint in an ephemeral, isolated sandbox environment or
     "profile": "node-script",
     "entrypoint": "index.js",
     "args": ["--help"],
-    "timeoutMs": 5000,
-    "inlineCode": "console.log('Hello');"
+    "timeoutMs": 5000
   }
   ```
+  _(Note: `inlineCode` exists in `ExecutionRequestSchema` only so arbitrary inline code submissions are explicitly refused by execution policy.)_
 - **Success Response (`200 OK`):**
   Returns `ExecutionResult`:
   ```json
@@ -417,11 +484,13 @@ Serves static assets for a registered preview workspace with strict Content Secu
 
 ---
 
-### 10. `GET /health`
+### 10. `GET /health`, `GET /health/liveness`, `GET /health/readiness`
 
-Liveness and version check.
+Liveness, database readiness, and backward-compatible health probes (rate limiting disabled).
 
-- **Success Response (`200 OK`):**
+- **`GET /health/liveness` (`200 OK`):** `{ "status": "ok", "check": "liveness", "version": "1.0.0", "uptime": ... }`
+- **`GET /health/readiness` (`200 OK` / `503`):** Executes `SELECT 1`; returns `{ "status": "ready", "check": "readiness", "database": "connected", "version": "1.0.0" }` or `503` when unreachable.
+- **`GET /health` (`200 OK`):**
   ```json
   {
     "status": "ok",
