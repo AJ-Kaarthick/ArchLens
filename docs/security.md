@@ -4,12 +4,12 @@ ArchLens handles untrusted third-party repository data from GitHub. Security is 
 
 ---
 
-## Current Protections (Phase 4 Complete)
+## Current Protections (Post-v1 Hardened)
 
 ### 1. Secret Isolation
 
-- **Server-Only Secrets:** Any credentials (such as optional `GITHUB_TOKEN` and `GEMINI_API_KEY`) are loaded solely in `apps/api` via environment variables.
-- **Zero Client Leakage:** No API keys or tokens are passed to `apps/web` or baked into static Vite build assets.
+- **Server-Only Secrets:** Any credentials (such as optional `GITHUB_TOKEN`, `GEMINI_API_KEY`, `GEMINI_FALLBACK_API_KEY`, `GEMINI_TERTIARY_API_KEY`, and `AI_FALLBACK_API_KEY` / `OPENAI_API_KEY`) are loaded solely in `apps/api` via environment variables.
+- **Zero Client Leakage:** No API keys or tokens are passed to `apps/web` or baked into static Vite build assets. Attempt and error logs redact credentials via `redactSecrets` / `sanitizeErrorMessage` and Pino logger redaction paths.
 - **Shared Contract Isolation:** `@archlens/shared` contains purely data validation schemas and types, never handling secret values.
 
 ### 2. Prompt-Injection Defense & Delimiter Sanitization
@@ -40,8 +40,9 @@ When processing untrusted repository content (repository descriptions, README ex
 
 ### 6. Provider Timeouts & Cost / Rate Defense
 
-- External AI generation and embedding requests enforce a strict 15-second timeout via `AbortController` to prevent hanging connections.
-- PostgreSQL caching keyed on `(analysis_id, topic, COALESCE(target, ''))` eliminates repeat model queries for previously analyzed snapshots, ensuring zero token spend on repeated requests.
+- External AI requests enforce bounded `AbortController` timeouts (`GeminiAIProvider`: 18s overall deadline budget / 6s per attempt across fallback tiers; `OpenAICompatibleProvider`: 10s per attempt; `GeminiEmbeddingProvider`: 15s batch timeout) to prevent hanging connections.
+- PostgreSQL caching keyed on `(repository_id, commit_sha, topic, target, prompt_version)` eliminates repeat model queries for previously analyzed commits, ensuring zero token spend on repeated requests.
+- Setting `AI_DISABLED=true`, `AI_PROVIDER=none`, or `EMBEDDING_PROVIDER=none` disables external AI/embedding calls cleanly while keeping all deterministic analysis, *Start Here* reading guidance, Code Peek, and lexical search operational.
 
 ### 7. Bounded Ingestion & Resource Limits
 
@@ -56,21 +57,22 @@ To protect against Denial of Service (DoS) and memory exhaustion from massive re
 - **Noise Rejection:** Chunker rejects binaries, lockfiles, compiled bundles, minified scripts, and vendor directories (`node_modules`, `dist`, etc.).
 - **Dual-Mode Persistence:** PostgreSQL `code_chunks` uses native `pgvector` or in-memory cosine fallback, guaranteeing zero database crashes if the vector extension is missing.
 
-### 9. Path Traversal Mitigation
+### 9. Path Traversal, Ref & Code Peek Safeguards
 
 When requesting landmark file contents via `/api/repositories/:owner/:repo/landmark-content`:
 
-- Input paths are sanitized to strip leading slashes and normalized.
-- Any path containing directory traversal sequences (`..`) is strictly rejected with an error.
+- `validateOwnerRepo` and `validateGitRef` validate repository coordinates and commit SHAs/branch refs.
+- `validateLandmarkPath` validates path segments to strip leading slashes, normalize separators, and strictly reject directory traversal (`..`, null bytes).
+- `parseExcerptParams` bounds Code Peek excerpts (`mode=excerpt|full`, `startLine`, `maxLines`), while non-file directory targets return `422 NotAFile` and binary/compiled assets return `415 BinaryFileNotSupported`.
 
 ### 10. Safe Document Rendering
 
 - Repository documentation (e.g. `README.md`) and AI markdown explanations are rendered on the frontend using `react-markdown`.
 - Embedded scripts and unescaped HTML execution are prevented by default.
 
-### 11. Sandboxed Execution & Live Preview Subsystem (Phase 6)
+### 11. Opt-In Sandboxed Execution & Live Preview Subsystem (`ENABLE_UNSAFE_DEV_SANDBOX=false` by Default)
 
-ArchLens introduces client-agnostic sandboxed execution for safely evaluating eligible repository snapshots without compromising the host application or leaking system secrets:
+ArchLens includes a client-agnostic host execution subsystem that is **strictly disabled by default across all environments (`ENABLE_UNSAFE_DEV_SANDBOX=false`)**—execution and preview routes are not registered in normal deployments. When explicitly enabled for local testing (`ENABLE_UNSAFE_DEV_SANDBOX=yes`), it applies layered containment:
 
 - **Environment Sanitization & Zero Host Secret Leakage:**
   - Child processes execute with an explicitly sanitized environment dictionary (`SAFE_ENV`: `PATH=/usr/local/bin:/usr/bin:/bin`, `NODE_ENV=production`, `HOME=/tmp`).
@@ -108,4 +110,6 @@ ArchLens introduces client-agnostic sandboxed execution for safely evaluating el
 | **Phase 4 (Complete)**     | Bounded code chunking (max 500 chunks, 100 files, 256 KB), noise rejection, delimiter-sanitized retrieval context isolation, dual-mode pgvector/relational fallback.                               |
 | **Phase 5 (Complete)**     | Fact-supremacy banner and citation verification UI, test fixture exclusion from landmarks, modal dialog focus trap & Escape/backdrop dismissal, WCAG focus-ring compliance.                         |
 | **Phase 6 (Complete)**     | Client-agnostic sandboxed execution, zero host secret environment sanitization, process group SIGKILL on timeout, 64 KB output buffer limits, ephemeral workspace bounds, and isolated static preview CSP. |
-| **Phase 7+ (Planned)**     | Public rate limiting, IP abuse prevention, task queues, and edge firewall protections.                                                                                                             |
+| **Phase 7 (Complete)**       | Versioned Drizzle migrations decoupled from API startup, in-memory category rate limiting, `TRUST_PROXY` client IP isolation, Pino secret redaction, `/health/*` probes, unprivileged Dockerfiles, and `ENABLE_UNSAFE_DEV_SANDBOX=false` default containment across all environments. |
+| **Post-v1 Hardening (Complete)** | Multi-provider failover (`OpenAICompatibleProvider` mock-HTTP verified) + `CircuitBreaker`, `404` `model_not_found` handling, `AI_DISABLED=true` / `'none'` factories, and commit-pinned `landmark-content` ref/excerpt/binary validation. |
+| **Deferred / Planned**       | Distributed task queues (Redis/BullMQ), multi-instance shared rate limiting, authentication, and kernel/microVM execution isolation. |

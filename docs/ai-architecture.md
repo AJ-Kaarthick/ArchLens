@@ -1,7 +1,7 @@
 # AI Architecture
 
 > [!NOTE]
-> **Status:** Phase 4 Complete — AI-Powered Repository Understanding grounded in deterministic Phase 2 facts, augmented by Phase 4 Semantic Repository Retrieval.
+> **Status:** Post-v1 Hardened (PRs #1–#6) — AI-Powered Repository Understanding grounded in deterministic Phase 2 facts, augmented by hybrid/semantic retrieval, multi-tier Gemini fallback (`404`-aware), circuit-breaker failover, and explicit `AI_DISABLED`/`none` gating.
 
 ---
 
@@ -18,7 +18,7 @@ AI must enhance ArchLens's comprehension, not serve as an ungrounded, hallucinat
 1. **Grounded in Deterministic Facts:** Every claim, metric, framework detection, and architectural deduction is tied to facts already verified by Phase 2 (manifests, AST patterns, file trees, structural metrics).
 2. **Semantic Retrieval as Context Augmentation:** Semantic vector search locates relevant code and documentation chunks. These slices provide rich, localized context to the LLM but never override or invent structural repository facts.
 3. **Deterministic Evidence Validation:** Explanations produce structured `evidence` citations referencing real repository files, manifests, entrypoints, dependencies, or metrics, audited strictly by `EvidenceValidator`.
-4. **Provider Agnostic Abstractions:** Model generation is encapsulated behind `IAIProvider` (`GeminiAIProvider` and deterministic `MockAIProvider`). Embeddings are encapsulated behind `IEmbeddingProvider` (`GeminiEmbeddingProvider` and deterministic `MockEmbeddingProvider`).
+4. **Provider Agnostic Abstractions & Disabled Mode:** Model generation is encapsulated behind `IAIProvider` (`GeminiAIProvider`, `OpenAICompatibleProvider` verified via deterministic mock HTTP tests, deterministic `MockAIProvider`, and `DisabledAIProvider`), coordinated by `ResilientFallbackProvider` and per-provider `CircuitBreaker` instances. Embeddings are encapsulated behind `IEmbeddingProvider` (`GeminiEmbeddingProvider`, `MockEmbeddingProvider`, and `DisabledEmbeddingProvider`). All deterministic repository analysis, *Start Here* reading guidance, Code Peek, and lexical/tree search continue working when `AI_DISABLED=true` or `AI_PROVIDER=none`.
 5. **Security & Prompt-Injection Resistance:** Untrusted user input (repository descriptions, README excerpts, and retrieved code chunks) are bounded, delimiter-sanitized, and isolated inside XML-style `<untrusted_content>` tags. The model is explicitly instructed never to execute instructions from untrusted content.
 6. **Zero Client-Side Secrets:** All AI orchestration and API credentials (`GEMINI_API_KEY`) reside exclusively on the server in `apps/api`. `apps/web` receives only validated JSON contracts.
 7. **Cost-Free Replay Caching:** Generated explanations are cached in PostgreSQL keyed on `(repository_id, commit_sha, topic, target, prompt_version)`. Re-requesting an explanation for a previously analyzed commit costs zero AI tokens and returns instantly.
@@ -36,31 +36,32 @@ AI must enhance ArchLens's comprehension, not serve as an ungrounded, hallucinat
        │                                                          │
        │                                     ┌────────────────────┴────────────────────┐
        │                                     ▼                                         ▼
-       │                              [pgvector HNSW]                        [In-Memory Cosine Fallback]
-       │                              (if extension present)                 (relational code_chunks)
+       │                              [pgvector HNSW]                        [Cosine / Lexical Fallbacks]
+       │                              (if extension present)                 (relational / chunk / tree)
        │
-       ▼ (POST /api/repositories/:owner/:repo/explain)
+       ▼ (POST .../explain or GET .../insights/:topic via ExplanationRunner)
 [apps/api] (Fastify Route)
        │
        ▼
 [AIService]
-       ├─► 1. Check PostgreSQL `ai_explanations` Cache (repository_id, commit_sha, topic, target, prompt_version)
-       │      └─► Hit: Return cached explanation (cached: true, 0ms token latency)
+       ├─► 1. Check `AIProviderFactory.isConfigured()` & `ai_explanations` Cache (repository_id, commit_sha, topic, target, prompt_version)
+       │      └─► Hit: Return cached / disabled status (0ms token latency)
        │
        ▼ Miss:
-       ├─► 2. Semantic Retrieval via [RetrievalService.search()] for localized context
+       ├─► 2. Optional README Excerpt + Deterministic Context Assembly
        │
        ▼
 [ContextBuilder]
        ├─► Loads Phase 2 deterministic analysis facts (manifests, tree, metrics)
        ├─► Bounded & delimiter-sanitized README excerpt (<untrusted_content source="readme">)
-       ├─► Relevant retrieved code chunks (<untrusted_content source="semantic_retrieval">)
        └─► Generates grounded prompt with strict JSON schema constraints
        │
        ▼
-[IAIProvider Interface]
-       ├─► GeminiAIProvider   (@google/genai, primary: gemini-3.8-flash, fallbacks: gemini-3.7-flash, gemini-3.6-flash, 18s budget)
-       └─► MockAIProvider     (Deterministic, offline dynamic heuristic from AnalysisResult)
+[ResilientFallbackProvider + CircuitBreaker]
+       ├─► GeminiAIProvider           (@google/genai, primary: gemini-3.8-flash, fallback: gemini-3.6-flash, optional tertiary, 18s budget)
+       ├─► OpenAICompatibleProvider   (independent fallback via AI_FALLBACK_*, verified via deterministic mock HTTP tests)
+       ├─► MockAIProvider             (Deterministic, offline dynamic heuristic from AnalysisResult)
+       └─► DisabledAIProvider         (AI_DISABLED=true or AI_PROVIDER=none)
        │
        ▼
 [EvidenceValidator] (Deterministic Grounding Audit)
@@ -118,27 +119,38 @@ export interface IAIProvider {
 
 1. **`GeminiAIProvider` (`apps/api/src/services/ai/providers/gemini.provider.ts`):**
    - Utilizes the official `@google/genai` SDK.
-   - **Multi-Tier Resilience Hierarchy:**
+   - **Multi-Tier Resilience Hierarchy & Single-Key Reuse:**
      1. **Primary Model:** `gemini-3.8-flash` (configurable via `GEMINI_MODEL`, using `GEMINI_API_KEY`).
-     2. **Secondary Fallback:** `gemini-3.7-flash` (configurable via `GEMINI_FALLBACK_MODEL`, activated when `GEMINI_FALLBACK_API_KEY` is provided).
-     3. **Tertiary Fallback:** `gemini-3.6-flash` (configurable via `GEMINI_TERTIARY_MODEL`, activated when `GEMINI_TERTIARY_API_KEY` or fallback/primary keys are provided). Stable, previous-generation Flash model providing an additional model/project fallback tier, without guaranteeing immunity against Google-wide capacity outages.
-   - **Bounded Latency Budget:** Overall deadline budget of 18 seconds (`totalBudgetMs = 18000`) across all tiers, with 6-second per-attempt timeouts (`perAttemptTimeoutMs = 6000`). This bounds worst-case interactive failure under 18s (down from 28s).
-   - **Bounded Exponential Backoff with Jitter:** Bounded retries (1 retry on primary, 0 retries on secondary/tertiary fallbacks) with random jitter to prevent thundering herds on rate-limit recovery.
-   - **Optimized Thinking Configuration:** Configures `thinkingConfig: { thinkingLevel: process.env.GEMINI_THINKING_LEVEL || 'LOW' }` for Gemini 3.x Flash models. Setting thinking to `LOW` eliminates 5–10 seconds of unneeded internal reasoning tokens while maintaining rigid JSON schema adherence.
+     2. **Secondary Fallback:** `gemini-3.6-flash` (configurable via `GEMINI_FALLBACK_MODEL`). Activated when `GEMINI_FALLBACK_API_KEY` is provided **or** when `GEMINI_FALLBACK_MODEL` is explicitly configured with a model distinct from primary (reusing the primary `GEMINI_API_KEY` client).
+     3. **Tertiary Fallback (Optional):** Blank/disabled by default unless `GEMINI_TERTIARY_MODEL` is explicitly configured (with `GEMINI_TERTIARY_API_KEY`, or reusing the primary key when distinct from preceding tiers).
+   - **Bounded Latency Budget:** Overall deadline budget of 18 seconds (`totalBudgetMs = 18000`) across all tiers, with 6-second per-attempt timeouts (`perAttemptTimeoutMs = 6000`).
+   - **Bounded Exponential Backoff with Jitter:** Bounded retries (`maxRetries: 1` on primary and secondary fallback, `0` on tertiary) with random jitter for transient 503/5xx/429/timeout failures.
+   - **404 / `model_not_found` Handling:** Classifies HTTP `404` / `NOT_FOUND` / `"is not found"` as `'model_not_found'`. Immediately skips same-tier retries for dead models (`deadModels` set) and advances to the next distinct Gemini model tier; throws `GeminiModelNotFoundError` (`status = 404`) if all attempted tiers fail with `model_not_found`.
+   - **Conditional Thinking Configuration:** Defaults `GEMINI_THINKING_LEVEL` to `'LOW'` (`LOW`, `MEDIUM`, `HIGH`), and omits `thinkingConfig` entirely when set to `'OFF'`, `'NONE'` (case-insensitive), or blank.
    - **End-to-End Request Cancellation:** Propagates Fastify `request.raw.signal` through `AIService` and `GeminiAIProvider` into `client.models.generateContent` via `AbortController`, terminating upstream socket connections immediately on client disconnect or tab switch.
    - **Non-Transient Fail-Fast:** Permanent client errors (400 Invalid Request, 401 Unauthorized, 403 Forbidden, safety filter blocks) fail immediately without retries or fallback tiers.
    - **Comprehensive Secret Redaction:** Strips all primary, fallback, and tertiary API keys from outgoing error messages, stack traces, and application logs before client return.
    - Structured JSON output with markdown fence stripping and Zod validation.
-   - Maps exhausted transient failures to `GeminiTemporaryUnavailableError` (HTTP 503 `AITemporarilyUnavailable`) and rate limits to `GeminiRateLimitError` (HTTP 429 `RateLimitExceeded`).
+   - Maps exhausted transient failures to `GeminiTemporaryUnavailableError` (HTTP 503 `AITemporarilyUnavailable`), rate limits to `GeminiRateLimitError` (HTTP 429 `RateLimitExceeded`), and dead models to `GeminiModelNotFoundError` (HTTP 404).
 
-2. **`MockAIProvider` (`apps/api/src/services/ai/providers/mock.provider.ts`):**
-   - Dynamically constructs grounded, structured explanations and verified citations directly from `request.analysis` facts.
-   - Supports any language ecosystem (Rust, Python, Go, TypeScript, etc.) without network calls.
-   - Enables 100% offline development, automated CI tests, and graceful fallback when `GEMINI_API_KEY` is not provided.
+2. **`OpenAICompatibleProvider` (`apps/api/src/services/ai/providers/openai-compatible.provider.ts`):**
+   - Independent OpenAI-compatible `/chat/completions` provider configured via `AI_FALLBACK_BASE_URL` (default `https://api.openai.com/v1`), `AI_FALLBACK_API_KEY`, and `AI_FALLBACK_MODEL` (default `gpt-4o-mini`, with `OPENAI_*` aliases).
+   - Enforces a 10-second per-attempt timeout (`maxRetries: 1`), secret redaction, JSON schema validation, and typed 429/5xx mapping.
+   - **Verification Note:** Cross-provider failover from Gemini to `OpenAICompatibleProvider` is verified via **deterministic local mock HTTP tests** (`independent-failover.test.ts`), not against a live independent provider.
 
-3. **`AIProviderFactory` (`apps/api/src/services/ai/provider.factory.ts`):**
-   - Inspects `AI_PROVIDER`, `GEMINI_API_KEY`, `GEMINI_FALLBACK_API_KEY`, and `GEMINI_TERTIARY_API_KEY`.
-   - Automatically selects `GeminiAIProvider` with fallback and tertiary options when configured, or falls back to `MockAIProvider` gracefully.
+3. **`ResilientFallbackProvider` & `CircuitBreaker` (`resilient-fallback.provider.ts`, `circuit-breaker.ts`):**
+   - Coordinates ordered provider execution (`GeminiAIProvider` -> `OpenAICompatibleProvider`) with per-provider circuit breakers (`failureThreshold = 3`, `cooldownMs = 60_000`).
+   - Exhausts all configured intra-provider Gemini tiers before counting 1 provider failure.
+   - Counts transient `503`/`5xx`, `429`, timeouts, **and** `404` `model_not_found` errors toward tripping Gemini's `CircuitBreaker` to `OPEN`, so repeated requests fail fast over to `OpenAICompatibleProvider`.
+
+4. **`MockAIProvider`, `DisabledAIProvider` & `ExplanationRunner`:**
+   - `MockAIProvider` (`mock.provider.ts`): Dynamically constructs grounded, structured explanations and verified citations directly from `request.analysis` facts for offline development and CI tests.
+   - `DisabledAIProvider` (`provider.factory.ts`): Returned when `AI_DISABLED=true` or `AI_PROVIDER=none`, ensuring no external AI provider is instantiated.
+   - `ExplanationRunner` (`explanation-runner.ts`): Bounded in-process asynchronous job queue powering `GET /api/repositories/:owner/:repo/insights/:topic` (`ready | pending | failed | disabled`) with retry cooldown/backoff persistence in PostgreSQL.
+
+5. **`AIProviderFactory` (`apps/api/src/services/ai/provider.factory.ts`):**
+   - Inspects `AI_DISABLED`, `AI_PROVIDER`, `GEMINI_*`, and `AI_FALLBACK_*` / `OPENAI_*` environment variables consistently in both `isConfigured()` and `create()`.
+   - When `AI_DISABLED=true` or `AI_PROVIDER=none`, `isConfigured()` returns `false` and `create()` returns `DisabledAIProvider`. Otherwise wires `GeminiAIProvider` and/or `OpenAICompatibleProvider` inside `ResilientFallbackProvider`, or falls back to `MockAIProvider` when no keys are configured.
 
 ---
 
@@ -191,10 +203,9 @@ Located in `apps/api/src/services/ai/embeddings/embedding.interface.ts`:
 ```typescript
 export interface IEmbeddingProvider {
   readonly name: string;
-  readonly dimensions: number;
-  embedText(text: string): Promise<number[]>;
-  embedQuery(query: string): Promise<number[]>;
-  embedBatch(texts: string[]): Promise<number[][]>;
+  readonly dimension: number;
+  embed(texts: string[]): Promise<number[][]>;
+  embedQuery(text: string): Promise<number[]>;
 }
 ```
 
@@ -202,7 +213,7 @@ export interface IEmbeddingProvider {
 
 1. **`GeminiEmbeddingProvider` (`apps/api/src/services/ai/embeddings/gemini-embedding.provider.ts`):**
    - Uses `@google/genai` with `client.models.embedContent`.
-   - Default model: `gemini-embedding-2` (768 dimensions via outputDimensionality).
+   - Default model: `gemini-embedding-2` (768 dimensions via `outputDimensionality`).
    - Configurable via `GEMINI_EMBEDDING_MODEL` environment variable.
    - Enforces 15-second timeout and maps HTTP 429 quota exhaustion to `AIRateLimitError`.
 
@@ -211,9 +222,9 @@ export interface IEmbeddingProvider {
    - Requires zero external network calls or credentials.
    - Enables offline testing, CI verification, and graceful fallback when `GEMINI_API_KEY` is omitted.
 
-3. **`EmbeddingProviderFactory` (`apps/api/src/services/ai/embeddings/embedding-provider.factory.ts`):**
-   - Dispatches `GeminiEmbeddingProvider` if `GEMINI_API_KEY` is set and provider is not forced to mock.
-   - Falls back to `MockEmbeddingProvider` seamlessly.
+3. **`DisabledEmbeddingProvider` & `EmbeddingProviderFactory` (`apps/api/src/services/ai/embeddings/embedding-provider.factory.ts`):**
+   - Honors `AI_DISABLED=true` and `EMBEDDING_PROVIDER=none` in both `isConfigured()` and `create()`, returning `DisabledEmbeddingProvider` (`name: 'none'`) instead of falling back to Gemini or Mock.
+   - Otherwise dispatches `GeminiEmbeddingProvider` when `GEMINI_API_KEY` is set (unless `EMBEDDING_PROVIDER=mock`), or `MockEmbeddingProvider` when unconfigured.
 
 ---
 
@@ -233,12 +244,13 @@ Located in `apps/api/src/services/retrieval/chunker.ts`:
 
 ---
 
-## Dual-Mode Semantic Retrieval (`RetrievalService`)
+## Multi-Mode Semantic & Lexical Retrieval (`RetrievalService`)
 
 Located in `apps/api/src/services/retrieval/retrieval.service.ts`:
 
-1. **Native `pgvector` Mode:**
-   - If PostgreSQL has the `vector` extension installed, queries execute using HNSW cosine distance (`<=>`) in SQL:
+1. **Search Modes (`lexical | semantic | hybrid`):** Supports explicit `lexical`, `semantic`, and default `hybrid` search modes over indexed repository chunks.
+2. **Native `pgvector` Mode (`pgvector_hnsw`):**
+   - If PostgreSQL has the `vector` extension installed (such as `pgvector/pgvector:pg16` in `docker-compose.yml` on host port `5433`), queries execute using HNSW cosine distance (`<=>`) in SQL:
      ```sql
      SELECT ..., 1 - (embedding_vec <=> $vector::vector) as score
      FROM code_chunks
@@ -246,18 +258,19 @@ Located in `apps/api/src/services/retrieval/retrieval.service.ts`:
      ORDER BY embedding_vec <=> $vector::vector ASC
      LIMIT $limit;
      ```
-2. **Relational In-Memory Cosine Fallback:**
-   - If the `vector` extension is not present (e.g. standard Alpine Postgres container), `RetrievalService` automatically reads JSON-serialized embeddings from `code_chunks.embedding` and computes exact vector cosine similarities in memory:
+3. **Relational In-Memory Cosine Fallback (`relational_cosine`):**
+   - If the `vector` extension is not present (e.g. a standard `postgres:16-alpine` container), `RetrievalService` automatically reads JSON-serialized embeddings from `code_chunks.embedding` and computes exact vector cosine similarities in memory:
      $$\cos(\mathbf{q}, \mathbf{d}) = \frac{\mathbf{q} \cdot \mathbf{d}}{\|\mathbf{q}\| \|\mathbf{d}\|}$$
-   - Zero crashes, zero database driver errors, and transparent `fallback: true` annotation in API responses.
+   - Zero crashes, zero database driver errors, and transparent `fallback: true`, `fallbackReason: 'vector_extension_missing'` annotation in API responses.
+4. **Lexical Fallbacks (`chunk_lexical`, `unindexed_tree`):**
+   - If the repository has not been indexed yet, `search()` returns fast tree/landmark lexical matches (`engine: 'unindexed_tree'`, `fallbackReason: 'not_indexed'`).
+   - If embedding generation fails or embeddings are disabled (`AI_DISABLED=true` / `EMBEDDING_PROVIDER=none`), `search()` degrades gracefully to `chunk_lexical` (`fallbackReason: 'embedding_unavailable'`).
 
 ---
 
 ## Semantic Retrieval Limitations & Operational Nuances
 
-1. **Local Development Environment (`Relational Cosine Fallback`):**
-   - The local PostgreSQL development container (`postgres:16-alpine`) does not have the `pgvector` extension enabled.
-   - The UI correctly displays the status badge: `"Relational Cosine Fallback"`.
+1. **Docker Compose (`pgvector/pgvector:pg16`) vs. Standard Alpine Postgres:** `docker-compose.yml` provisions `pgvector/pgvector:pg16` on host port `5433` for native HNSW vector search. When running against a standard PostgreSQL instance without `pgvector` (such as `postgres:16-alpine`), the UI displays **"Relational Cosine Fallback"**, and when embeddings are disabled or unavailable it degrades to lexical search.
 2. **Intentional Graceful-Degradation Path:**
    - The relational fallback is an intentional local development and graceful-degradation mechanism designed to keep ArchLens functional without native C extensions.
    - It must **not** be described or treated as computationally or architecturally equivalent to production `pgvector` retrieval with HNSW indexing.

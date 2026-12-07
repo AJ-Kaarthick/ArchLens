@@ -43,7 +43,7 @@ ArchLens follows a staged, milestone-driven development roadmap. Each phase deli
 - Embedding provider abstraction (`IEmbeddingProvider`) in `apps/api`
 - Google Gemini embedding provider (`GeminiEmbeddingProvider`) using `gemini-embedding-2` via `@google/genai` (15s timeout, rate limit mapping)
 - Deterministic mock embedding provider (`MockEmbeddingProvider`) generating 768-dimensional normalized L2 vectors for 100% offline development and testing
-- Embedding provider factory (`EmbeddingProviderFactory`) with automatic fallback when API keys are absent
+- Embedding provider factory (`EmbeddingProviderFactory`) dispatching Gemini, deterministic `MockEmbeddingProvider`, or `DisabledEmbeddingProvider` (`EMBEDDING_PROVIDER=none` / `AI_DISABLED=true`)
 - Retrieval Service (`RetrievalService`): Repository-scoped and analysis-scoped semantic indexing and search with metadata filtering (`pathPrefix`, `category`), score ranking, and execution timing
 - AI Explanation enhancement: Semantic retrieval feeds relevant code slices into AI explanation prompts (`ContextBuilder`) inside delimiter-sanitized `<untrusted_content>` tags while preserving deterministic fact supremacy
 - Evidence grounding: `EvidenceValidator` remains strictly authoritative over all retrieved context and AI claims
@@ -78,13 +78,26 @@ ArchLens follows a staged, milestone-driven development roadmap. Each phase deli
 - Interactive web UI: `Run & Preview` tab (`ExecutionView`) with real-time eligibility determination, profile selector, entrypoint dropdown, argument input, timeout controls, execution metadata bar, monospace console output, and responsive live iframe preview.
 - Rigorous automated verification: 126 unit and live sandbox integration tests (testing real process spawning, zero secret inheritance, process group SIGKILL, output truncation, and static preview resolution).
 
-## Phase 7: Production Hardening, Deployment & Scale — Planned
+## Phase 7: Production Hardening, Deployment & Scale — Completed
 
-- Asynchronous task queues (Redis/BullMQ) for large execution runs
-- Public deployment configuration, rate limit defense, and edge firewall protections
+- Formal versioned Drizzle migrations (`apps/api/drizzle/`) and dedicated migration runner (`pnpm --filter @archlens/api db:migrate`, `db:check`) decoupled from API startup DDL
+- In-memory category-partitioned rate limiting (`@fastify/rate-limit`), `TRUST_PROXY` handling, and standardized `ApiError` responses
+- Separate `/health/liveness` and `/health/readiness` probes plus graceful 10-second `SIGTERM`/`SIGINT` shutdown
+- Multi-stage unprivileged Dockerfiles (`apps/api/Dockerfile`, `apps/web/Dockerfile`) and `docker-compose.yml` local simulation stack (`pgvector/pgvector:pg16` on host port `5433`, one-shot `migrator`, `ENABLE_UNSAFE_DEV_SANDBOX=false` by default)
+- GitHub Actions CI (`validate` + `docker` jobs) running lint, typecheck, migrations, mock-AI DB tests, `db:check`, and Docker build validation
 
-## Phase 8+: Future Clients — Planned
+## Post-v1 Quality, Comprehension & Resilience Milestones (PRs #1–#6) — Completed
 
-- VS Code extension leveraging the client-agnostic execution API
-- Browser extension for inline GitHub repository exploration and live execution
+- **PR #1 (Analysis, Retrieval & Resilience Hardening):** Bounded single-flight chunk indexing, `lexical | semantic | hybrid` retrieval fallbacks, `TRUST_PROXY`, `ExplanationRunner` async insights (`GET .../insights/:topic`), and host execution disabled by default (`ENABLE_UNSAFE_DEV_SANDBOX=false`).
+- **PR #2 (Independent AI Failover Verification):** Added `OpenAICompatibleProvider`, `ResilientFallbackProvider`, and `CircuitBreaker`, verified via deterministic local mock HTTP tests (not against a live independent provider) alongside `scripts/ai-smoke.ts` diagnostics.
+- **PR #3 (Evidence-Linked *Start Here* Reading Order):** Grounded `architecture.readingGuidance` items in verified manifest, structure, and convention evidence (`evidence` and `evidenceSource`) with accurate `Dockerfile` vs. `docker-compose.yml` rationales.
+- **PR #4 (Commit-Pinned Interactive Landmark Navigation & Code Peek):** Added commit-pinned `ref` previews, bounded excerpt mode (`mode`, `startLine`, `maxLines`), Prev/Next reading-order stepping, Semantic Search line highlighting, and pure-React lexical syntax highlighting (`codeTokenizer.ts`, `landmarkCache.ts`).
+- **PR #5 (Multi-Repo Deterministic Analyzer Hardening):** Deduplicated workspace globs, filtered barrel/config noise from primary entrypoints, and hardened Python, Go, and Rust ecosystem guidance across diverse repositories.
+- **PR #6 (Gemini Model Lifecycle & Fallback Chain Hardening):** Replaced retiring `gemini-3.7-flash` default fallback with `gemini-3.6-flash`, left `GEMINI_TERTIARY_MODEL` optional/blank by default, enabled single-key fallback model reuse, added `'OFF'`/`'NONE'`/blank `thinkingConfig` opt-out, classified `404` as `model_not_found` (skipping dead-model retries and tripping Gemini's `CircuitBreaker`), and enforced `AI_DISABLED=true` / `'none'` across factories and `/api/capabilities`.
+
+## Deferred / Future Work (Phase 8+) — Planned
+
+- Asynchronous distributed task queues (Redis/BullMQ) and multi-instance rate limiting/WAF when deployment scale justifies them
+- VS Code extension leveraging the client-agnostic API
+- Browser extension for inline GitHub repository exploration
 - Cross-platform desktop client

@@ -44,18 +44,22 @@ ArchLens uses **PostgreSQL** as its persistence layer, managed through **Drizzle
 │    ai_explanations     │ │                code_chunks          │
 ├────────────────────────┤ ├─────────────────────────────────────┤
 │ id: serial PK          │ │ id: serial PK                       │
-│ analysis_id: FK (casc) │ │ analysis_id: integer FK (cascade)   │
-│ topic: text NOT NULL   │ │ file_path: text NOT NULL            │
-│ target: text           │ │ chunk_index: integer NOT NULL       │
-│ summary: text NOT NULL │ │ start_line: integer NOT NULL        │
-│ explanation: text      │ │ end_line: integer NOT NULL          │
-│ key_takeaways: jsonb   │ │ content: text NOT NULL              │
-│ evidence: jsonb        │ │ language: text                      │
-│ provider: text NOT NULL│ │ category: text NOT NULL             │
-│ model: text NOT NULL   │ │ embedding: jsonb                    │
-│ created_at: timestamptz│ │ embedding_vec: vector(768) (opt)    │
-└────────────────────────┘ │ created_at: timestamptz NOT NULL    │
-                           └─────────────────────────────────────┘
+│ repository_id: FK(casc)│ │ analysis_id: integer FK (cascade)   │
+│ analysis_id: FK(setnl) │ │ file_path: text NOT NULL            │
+│ commit_sha: text NOTNL │ │ chunk_index: integer NOT NULL       │
+│ topic: text NOT NULL   │ │ start_line: integer NOT NULL        │
+│ target: text           │ │ end_line: integer NOT NULL          │
+│ prompt_version: int(1) │ │ content: text NOT NULL              │
+│ status: text ('ready') │ │ language: text                      │
+│ retry_at: timestamptz  │ │ category: text NOT NULL             │
+│ attempt_count: int (0) │ │ embedding: jsonb                    │
+│ last_error_category    │ │ embedding_vec: vector(768) (opt)    │
+│ last_error_message     │ │ created_at: timestamptz NOT NULL    │
+│ summary, explanation   │ └─────────────────────────────────────┘
+│ key_takeaways, evidence│
+│ provider, model        │
+│ created_at: timestamptz│
+└────────────────────────┘
 ```
 
 ---
@@ -78,18 +82,22 @@ Stores historical analysis snapshots linked to a repository.
 - **Foreign Key:** `repository_id` references `repositories(id)` with `ON DELETE CASCADE`.
 - **Indices:**
   - `CREATE INDEX IF NOT EXISTS analyses_repo_analyzed_at_idx ON analyses (repository_id, analyzed_at DESC);` to ensure instant retrieval of the latest analysis for a given repository.
-  - `CREATE INDEX IF NOT EXISTS analyses_analyzed_at_desc_idx ON analyses (analyzed_at DESC);` (Added in Milestone 7.2) to accelerate global recent-repository queries (`GET /api/repositories/recent`).
+  - `CREATE INDEX IF NOT EXISTS analyses_analyzed_at_desc_idx ON analyses (analyzed_at DESC);` to accelerate global recent-repository queries (`GET /api/repositories/recent`).
+  - `CREATE UNIQUE INDEX IF NOT EXISTS analyses_repo_commit_sha_unique ON analyses (repository_id, commit_sha);` to deduplicate analyses per repository commit SHA.
 - **JSONB Payloads:** Structured analysis results (`tech_stack`, `architecture`, `metrics`, `tree`) are persisted as validated JSONB documents adhering to `@archlens/shared` Zod contracts.
 
 ### 3. `ai_explanations`
 
-Stores grounded AI explanations linked to a specific analysis snapshot.
+Stores grounded AI explanations and async insight status keyed per repository commit, topic, target, and prompt version.
 
-- **Foreign Key:** `analysis_id` references `analyses(id)` with `ON DELETE CASCADE`.
-- **Unique Constraint / Index:**
-  `CREATE UNIQUE INDEX IF NOT EXISTS ai_explanations_unique ON ai_explanations (analysis_id, topic, COALESCE(target, ''));`
-- **Zero-Token Latency Caching:** When an explanation for `(analysis_id, topic, target)` is requested, the cached record is returned immediately without invoking external AI providers. If a repository is re-analyzed via `POST /api/analyze`, a new `analysis_id` is created, naturally invalidating stale cache entries.
-- **JSONB Payloads:** `key_takeaways` (array of bullet points) and `evidence` (array of typed citations) are persisted as validated JSONB documents.
+- **Foreign Keys:**
+  - `repository_id` references `repositories(id)` with `ON DELETE CASCADE`.
+  - `analysis_id` references `analyses(id)` with `ON DELETE SET NULL` (nullable).
+- **Indices:**
+  - `CREATE UNIQUE INDEX IF NOT EXISTS ai_explanations_unique ON ai_explanations (analysis_id, topic, target);`
+  - `CREATE UNIQUE INDEX IF NOT EXISTS ai_explanations_repo_sha_topic_target_version_unique ON ai_explanations (repository_id, commit_sha, topic, target, prompt_version);`
+  - `CREATE INDEX IF NOT EXISTS ai_explanations_repo_commit_sha_idx ON ai_explanations (repository_id, commit_sha);`
+- **Status & Caching Columns:** Tracks `status` (`ready | pending | failed`), `retry_at`, `attempt_count`, `last_error_category`, and `last_error_message` alongside `summary`, `explanation`, `key_takeaways`, `evidence`, `provider`, and `model`. When an explanation for `(repository_id, commit_sha, topic, target, prompt_version)` is `ready`, the cached record is returned immediately without invoking external AI providers.
 
 ### 4. `code_chunks`
 
@@ -115,7 +123,7 @@ Stores sandboxed process and live preview execution logs.
 - **Indices:**
   - `CREATE UNIQUE INDEX IF NOT EXISTS repository_executions_execution_id_unique ON repository_executions (execution_id);`
   - `CREATE INDEX IF NOT EXISTS repository_executions_repo_idx ON repository_executions (repository_id);`
-- **Audit Columns:** Records `profile` (`node-script` or `static-web`), `status` (`completed`, `timed_out`, `failed`, `refused`), `exit_code`, `duration_ms`, `refusal_reason`, and timestamps.
+- **Audit Columns:** Records `profile` (`node-script` or `static-web`), `status` (`'success'`, `'failed'`, `'timeout'`, `'refused'`, or `'error'`), `exit_code`, `duration_ms`, `refusal_reason`, and timestamps.
 
 ---
 

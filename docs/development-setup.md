@@ -26,7 +26,7 @@ pnpm install
 
 Run a local PostgreSQL container:
 
-**Option A: Standard PostgreSQL (Relational Cosine Fallback)**
+**Option A: PostgreSQL with `pgvector` (Native HNSW Vector Search — Recommended, matches `docker-compose.yml`)**
 
 ```bash
 docker run -d \
@@ -34,11 +34,11 @@ docker run -d \
   -e POSTGRES_USER=postgres \
   -e POSTGRES_PASSWORD=postgres \
   -e POSTGRES_DB=archlens \
-  -p 5432:5432 \
-  postgres:16-alpine
+  -p 127.0.0.1:5433:5432 \
+  pgvector/pgvector:pg16
 ```
 
-**Option B: PostgreSQL with `pgvector` (Native HNSW Vector Search)**
+**Option B: Standard PostgreSQL (Relational Cosine Fallback)**
 
 ```bash
 docker run -d \
@@ -46,8 +46,8 @@ docker run -d \
   -e POSTGRES_USER=postgres \
   -e POSTGRES_PASSWORD=postgres \
   -e POSTGRES_DB=archlens \
-  -p 5432:5432 \
-  pgvector/pgvector:pg16
+  -p 127.0.0.1:5433:5432 \
+  postgres:16-alpine
 ```
 
 Verify readiness:
@@ -59,7 +59,7 @@ docker exec archlens-postgres pg_isready -U postgres
 > [!IMPORTANT]
 > **Local Development Fallback & Mock Embedding Notes:**
 >
-> - **Active Fallback Mode:** By default, the standard local Docker container (Option A) does not have the `pgvector` extension compiled or enabled. ArchLens will automatically activate the relational in-memory cosine fallback, and the web UI will display the status badge **"Relational Cosine Fallback"**.
+> - **Compose Default (`pgvector/pgvector:pg16`):** `docker-compose.yml` provisions `pgvector/pgvector:pg16` on host port `5433` (`127.0.0.1:5433->5432`) for native HNSW search. When running Option B (`postgres:16-alpine`) without `pgvector`, ArchLens automatically activates relational in-memory cosine fallback and displays **"Relational Cosine Fallback"** in the UI (or degrades to `chunk_lexical` / `unindexed_tree` lexical search if embeddings are unavailable).
 > - **Intentional Graceful Degradation:** The relational fallback is an intentional development and graceful-degradation mechanism. It must **not** be considered computationally or architecturally equivalent to production `pgvector` retrieval with HNSW indexing.
 > - **Mock Embedding Quality:** When `GEMINI_API_KEY` is omitted, ArchLens uses `MockEmbeddingProvider` (deterministic token/n-gram hashing). Its retrieval quality is **not** representative of production semantic-search quality, and low-confidence or unrelated queries may still match indexed chunks.
 > - **Production Evaluation:** Evaluating production-quality semantic search requires starting PostgreSQL with `pgvector` (Option B) and configuring a real embedding model (`GEMINI_API_KEY` with `gemini-embedding-2`).
@@ -79,40 +79,45 @@ ArchLens automatically loads `apps/api/.env` at backend startup. In production o
 
 The backend accepts configuration via environment variables:
 
-| Variable                    | Description                                                                                                 | Default                                                |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `DATABASE_URL`              | PostgreSQL connection string                                                                                | `postgres://postgres:postgres@localhost:5432/archlens` |
-| `DB_POOL_MAX`               | Maximum PostgreSQL connection pool size                                                                     | `10`                                                   |
-| `DB_IDLE_TIMEOUT`           | Idle connection timeout in seconds                                                                          | `20`                                                   |
-| `DB_CONNECT_TIMEOUT`        | Database connection timeout in seconds                                                                      | `10`                                                   |
-| `DB_SSL`                    | Optional SSL mode (`require` or `prefer`) for cloud databases                                               | _None_                                                 |
-| `GITHUB_TOKEN`              | Optional GitHub Personal Access Token (server-side only) to raise REST rate limits from 60 to 5,000 req/hr  | _None_                                                 |
-| `GEMINI_API_KEY`            | Optional Google Gemini API key (server-side only). When omitted, ArchLens uses Mock providers gracefully    | _None_                                                 |
-| `AI_PROVIDER`               | AI explanation provider override (`gemini` or `mock`). Defaults to `gemini` if API key present, else `mock` | `gemini` (if key set) / `mock`                         |
-| `GEMINI_MODEL`              | Gemini model name                                                                                           | `gemini-3.8-flash`                                     |
-| `GEMINI_FALLBACK_API_KEY`   | Optional secondary Gemini project API key for automatic retry fallback on transient 503/429 outages        | _None_                                                 |
-| `GEMINI_FALLBACK_MODEL`     | Gemini fallback generation model name                                                                       | `gemini-3.7-flash`                                     |
-| `GEMINI_TERTIARY_API_KEY`   | Optional tertiary Gemini project API key for additional model/project fallback tier                         | _None_                                                 |
-| `GEMINI_TERTIARY_MODEL`     | Gemini tertiary fallback generation model name                                                              | `gemini-3.6-flash`                                     |
-| `GEMINI_THINKING_LEVEL`     | Thinking level for Gemini 3.x Flash models (`LOW`, `MEDIUM`, `HIGH`) to control latency vs reasoning tokens | `LOW`                                                  |
-| `EMBEDDING_PROVIDER`        | Embedding provider override (`gemini` or `mock`). Defaults to `gemini` if API key present, else `mock`      | `gemini` (if key set) / `mock`                         |
-| `GEMINI_EMBEDDING_MODEL`    | Gemini text embedding model name                                                                            | `gemini-embedding-2`                                   |
-| `PORT`                      | API server listen port                                                                                      | `3000`                                                 |
-| `HOST`                      | API server host interface                                                                                   | `0.0.0.0`                                              |
-| `LOG_LEVEL`                 | Structured Pino log level (`info`, `debug`, `warn`, `error`, `silent`)                                      | `info`                                                 |
-| `RATE_LIMIT_TIME_WINDOW_MS` | Rate limiting rolling window in milliseconds                                                                | `60000` (1 min)                                        |
-| `RATE_LIMIT_ANALYZE_MAX`    | In-memory maximum `POST /api/analyze` calls per window                                                      | `10`                                                   |
-| `RATE_LIMIT_EXECUTE_MAX`    | In-memory maximum `POST /api/repositories/:owner/:repo/execute` calls per window                             | `10`                                                   |
-| `RATE_LIMIT_EXPLAIN_MAX`    | In-memory maximum `POST /api/repositories/:owner/:repo/explain` calls per window                             | `20`                                                   |
-| `RATE_LIMIT_SEARCH_MAX`     | In-memory maximum `POST /api/repositories/:owner/:repo/search` calls per window                              | `30`                                                   |
-| `RATE_LIMIT_GENERAL_MAX`    | In-memory maximum general endpoint calls per window                                                         | `120`                                                  |
-| `ENABLE_SANDBOX`            | Deployment toggle for execution (`true` or `false`). Defaults to `false` in production env                  | `true` in dev/test, `false` in prod                    |
+| Variable                    | Description                                                                                                                   | Default                                                |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `DATABASE_URL`              | PostgreSQL connection string (matches `docker-compose.yml` host port `5433`)                                                  | `postgres://postgres:postgres@localhost:5433/archlens` |
+| `DB_POOL_MAX`               | Maximum PostgreSQL connection pool size                                                                                       | `10`                                                   |
+| `DB_IDLE_TIMEOUT`           | Idle connection timeout in seconds                                                                                            | `20`                                                   |
+| `DB_CONNECT_TIMEOUT`        | Database connection timeout in seconds                                                                                        | `10`                                                   |
+| `DB_SSL`                    | Optional SSL mode (`require` or `prefer`) for cloud databases                                                                 | _None_                                                 |
+| `GITHUB_TOKEN`              | Optional GitHub Personal Access Token (server-side only) to raise REST rate limits from 60 to 5,000 req/hr                    | _None_                                                 |
+| `AI_DISABLED`               | Set to `'true'` to disable AI insights and embeddings regardless of API key presence                                          | `false`                                                |
+| `GEMINI_API_KEY`            | Optional Google Gemini API key (server-side only). When omitted, ArchLens uses Mock providers gracefully                      | _None_                                                 |
+| `AI_PROVIDER`               | AI explanation provider override (`gemini`, `openai`, `mock`, `none`). Auto-detects when blank                                | Auto-detect                                            |
+| `GEMINI_MODEL`              | Primary Gemini generation model name                                                                                          | `gemini-3.8-flash`                                     |
+| `GEMINI_FALLBACK_API_KEY`   | Optional secondary Gemini project API key for fallback tier                                                                   | _None_                                                 |
+| `GEMINI_FALLBACK_MODEL`     | Gemini fallback generation model name (reuses primary key when distinct and `GEMINI_FALLBACK_API_KEY` is unset)               | `gemini-3.6-flash`                                     |
+| `GEMINI_TERTIARY_API_KEY`   | Optional tertiary Gemini project API key for third-tier fallback                                                              | _None_                                                 |
+| `GEMINI_TERTIARY_MODEL`     | Optional tertiary Gemini fallback model name (blank/disabled unless explicitly configured)                                    | _Blank (disabled)_                                     |
+| `GEMINI_THINKING_LEVEL`     | Thinking level for Gemini (`LOW`, `MEDIUM`, `HIGH`), or `'OFF'`, `'NONE'`, or blank to omit `thinkingConfig`                  | `LOW`                                                  |
+| `AI_FALLBACK_BASE_URL`      | Independent OpenAI-compatible fallback base URL (alias: `OPENAI_BASE_URL`)                                                    | `https://api.openai.com/v1`                            |
+| `AI_FALLBACK_API_KEY`       | Independent OpenAI-compatible fallback API key (alias: `OPENAI_API_KEY`)                                                      | _None_                                                 |
+| `AI_FALLBACK_MODEL`         | Independent OpenAI-compatible fallback model name (alias: `OPENAI_MODEL`)                                                     | `gpt-4o-mini`                                          |
+| `EMBEDDING_PROVIDER`        | Embedding provider override (`gemini`, `mock`, `none`). Auto-detects when blank                                               | Auto-detect                                            |
+| `GEMINI_EMBEDDING_MODEL`    | Gemini text embedding model name                                                                                              | `gemini-embedding-2`                                   |
+| `TRUST_PROXY`               | Fastify reverse proxy trust setting (`loopback`, `linklocal`, `uniquelocal`, boolean, hop count, or CIDRs)                    | `['loopback', 'linklocal', 'uniquelocal']`             |
+| `PORT`                      | API server listen port                                                                                                        | `3000`                                                 |
+| `HOST`                      | API server host interface                                                                                                     | `0.0.0.0`                                              |
+| `LOG_LEVEL`                 | Structured Pino log level (`info`, `debug`, `warn`, `error`, `silent`)                                                        | `info`                                                 |
+| `RATE_LIMIT_TIME_WINDOW_MS` | Rate limiting rolling window in milliseconds                                                                                  | `60000` (1 min)                                        |
+| `RATE_LIMIT_ANALYZE_MAX`    | In-memory maximum `POST /api/analyze` calls per window                                                                        | `10`                                                   |
+| `RATE_LIMIT_EXECUTE_MAX`    | In-memory maximum `POST /api/repositories/:owner/:repo/execute` calls per window                                              | `10`                                                   |
+| `RATE_LIMIT_EXPLAIN_MAX`    | In-memory maximum `POST /api/repositories/:owner/:repo/explain` calls per window                                              | `20`                                                   |
+| `RATE_LIMIT_SEARCH_MAX`     | In-memory maximum `POST /api/repositories/:owner/:repo/search` calls per window                                               | `30`                                                   |
+| `RATE_LIMIT_GENERAL_MAX`    | In-memory maximum general endpoint calls per window                                                                           | `120`                                                  |
+| `ENABLE_UNSAFE_DEV_SANDBOX` | Opt-in toggle for host-process sandbox execution (`true`/`yes`/`1`). Disabled across **all** environments by default (`false`)| `false`                                                |
 
 > [!NOTE]
-> `GITHUB_TOKEN`, `GEMINI_API_KEY`, `GEMINI_FALLBACK_API_KEY`, and `GEMINI_TERTIARY_API_KEY` are strictly consumed server-side in `apps/api`. They are never exposed to `apps/web` or `@archlens/shared`. If `GEMINI_API_KEY` is not provided, ArchLens runs 100% offline using `MockAIProvider` and `MockEmbeddingProvider`.
+> `GITHUB_TOKEN`, `GEMINI_API_KEY`, `GEMINI_FALLBACK_API_KEY`, `GEMINI_TERTIARY_API_KEY`, and `AI_FALLBACK_API_KEY` are strictly consumed server-side in `apps/api`. They are never exposed to `apps/web` or `@archlens/shared`. If `GEMINI_API_KEY` is omitted, ArchLens runs 100% offline using `MockAIProvider` and `MockEmbeddingProvider`; when `AI_DISABLED=true` or `AI_PROVIDER=none`, deterministic repository analysis, *Start Here* reading guidance, Code Peek, and baseline lexical search remain functional with AI disabled.
 
 > [!WARNING]
-> **Sandbox Model Disclosure:** The sandbox execution subsystem is a **restricted host-process runner** with a stripped environment, in-process V8 heap limits, path traversal defenses, and process-group termination (`SIGKILL`). It is **NOT** a kernel-level microVM or container isolation sandbox. In production environments, `ENABLE_SANDBOX` defaults to `false` in `.env.example`.
+> **Sandbox Model Disclosure:** The sandbox execution subsystem is a **restricted host-process runner** with a stripped environment, in-process V8 heap limits, path traversal defenses, and process-group termination (`SIGKILL`). It is **NOT** a kernel-level microVM or container isolation sandbox. Across **all** environments (`development`, `test`, `production`), `ENABLE_UNSAFE_DEV_SANDBOX` defaults to `false` (execution and preview routes are not registered unless explicitly opted in).
 
 If using the default local Docker container above, `DATABASE_URL` does not need to be set explicitly.
 
@@ -203,7 +208,7 @@ ArchLens provides Docker images and a Docker Compose configuration for local pro
 
 | Service | Image | Base Image | Non-Root User | Internal Port | Host Port | Purpose |
 |---|---|---|---|---|---|---|
-| **`postgres`** | `postgres:16-alpine` | Alpine | `postgres` (UID 70) | `5432` | `5433` (configurable) | Persistent database with named volume `archlens_pgdata`. |
+| **`postgres`** | `pgvector/pgvector:pg16` | Debian/PG16 | `postgres` | `5432` | `127.0.0.1:5433` (configurable) | Persistent `pgvector` database with named volume `archlens_pgdata`. |
 | **`migrator`** | `archlens-api` | `node:20-alpine` | `node` (UID 1000) | N/A | N/A | One-shot migration runner. Runs `node apps/api/dist/db/migrate.js` to completion before API boots. |
 | **`api`** | `archlens-api` | `node:20-alpine` | `node` (UID 1000) | `3000` | `3000` | Fastify backend with structured logging, rate limiting, and health probes. |
 | **`web`** | `archlens-web` | `nginx:alpine` | `nginx` (UID 101) | `8080` | `8080` | Unprivileged Nginx serving compiled Vite static assets with SPA fallback and `/api/` reverse proxy. |
@@ -255,13 +260,14 @@ curl http://localhost:8080/api/repositories/recent
 CI is configured under `.github/workflows/ci.yml` and triggers on pushes and pull requests to `main`:
 
 1. **`validate` job**:
-   - Boots a PostgreSQL 16 Alpine service container.
-   - Installs pnpm with frozen lockfile.
-   - Executes `pnpm -r run lint`.
-   - Executes `pnpm -r run typecheck`.
-   - Executes `pnpm -r run test` with real PostgreSQL connectivity.
-   - Executes `pnpm -r run build`.
-   - Checks git diff and formatting (`git diff --check`).
+   - Boots a `pgvector/pgvector:pg16` service container (`5432:5432`).
+   - Installs `pnpm` (v9) with `--frozen-lockfile`.
+   - Builds `@archlens/shared` (`pnpm --filter @archlens/shared build`).
+   - Executes `pnpm -r run lint` and `pnpm -r run typecheck`.
+   - Verifies fresh + idempotent DB migrations (`pnpm --filter @archlens/api db:migrate` twice).
+   - Executes `pnpm -r run test` with `AI_PROVIDER=mock` and PostgreSQL connectivity.
+   - Verifies schema & migration consistency (`pnpm --filter @archlens/api db:check`).
+   - Runs advisory `pnpm audit --prod || true`, `pnpm -r run build`, and `git diff --check`.
 2. **`docker` job**:
    - Validates `apps/api/Dockerfile` multi-stage build.
    - Validates `apps/web/Dockerfile` multi-stage build.
@@ -269,7 +275,7 @@ CI is configured under `.github/workflows/ci.yml` and triggers on pushes and pul
 
 ### Architectural Boundaries & Future Work
 
-- **Restricted Host-Process Sandbox**: The execution subsystem is a restricted host-process model (stripped environment, in-process memory bounds, path confinement, process-group `SIGKILL` termination), **not** a kernel-level microVM or container isolation boundary. In production configurations, `ENABLE_SANDBOX` defaults to `false`.
+- **Restricted Host-Process Sandbox**: The execution subsystem is a restricted host-process model (stripped environment, in-process memory bounds, path confinement, process-group `SIGKILL` termination), **not** a kernel-level microVM or container isolation boundary. Across all environments, `ENABLE_UNSAFE_DEV_SANDBOX` defaults to `false`.
 - **In-Memory Rate Limiting**: Rate limits are enforced per-process using `@fastify/rate-limit`. Horizontal scaling across multiple container instances would require ingress/gateway rate limiting or a shared store.
 - **Intentionally Deferred Capabilities**:
   - Authentication and multi-tenant authorization (planned for post-Phase 7).
