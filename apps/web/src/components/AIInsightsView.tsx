@@ -440,8 +440,8 @@ export const AIInsightsView: React.FC<AIInsightsViewProps> = ({ analysis, onSele
           </div>
 
           {/* Target Focus Input & Refresh */}
-          <div className="flex items-center gap-2">
-            <div className="relative">
+          <div className="flex items-center gap-2 flex-1 lg:flex-initial min-w-0">
+            <div className="relative flex-1 min-w-0 lg:flex-initial">
               <input
                 type="text"
                 placeholder="Target path (e.g. apps/api)..."
@@ -449,7 +449,7 @@ export const AIInsightsView: React.FC<AIInsightsViewProps> = ({ analysis, onSele
                 onChange={(e) => setTargetInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleRefresh()}
                 aria-label="Focus explanation on specific repository path"
-                className="bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 w-48 sm:w-56"
+                className="bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 w-full lg:w-56"
               />
             </div>
 

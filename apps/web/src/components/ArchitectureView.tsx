@@ -215,16 +215,37 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
             {architecture.primaryEntrypoints.length > 0 ? (
               <ul className="divide-y divide-slate-800/80">
                 {architecture.primaryEntrypoints.map((entry, i) => (
-                  <li
-                    key={i}
-                    className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between text-xs"
-                  >
-                    <span className="font-mono text-slate-200 bg-slate-950/80 px-2 py-1 rounded border border-slate-800">
-                      {entry}
-                    </span>
-                    <Badge variant="primary" size="xs">
-                      Entrypoint
-                    </Badge>
+                  <li key={i} className="py-1 first:pt-0 last:pb-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSelectLandmark?.({
+                          path: entry,
+                          name: entry.split('/').pop() || entry,
+                          type: 'entry',
+                          description: 'Primary runtime entrypoint detected from repository layout',
+                        })
+                      }
+                      className="w-full py-2 px-2.5 -mx-2.5 rounded-lg hover:bg-slate-800/70 transition flex items-center justify-between gap-3 text-xs text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span
+                          title={entry}
+                          className="font-mono text-slate-200 group-hover:text-blue-300 bg-slate-950/80 px-2 py-1 rounded border border-slate-800 group-hover:border-slate-700 truncate block max-w-full transition-colors"
+                        >
+                          {entry}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Badge variant="primary" size="xs">
+                          Entrypoint
+                        </Badge>
+                        <ArrowRight
+                          size={13}
+                          className="text-slate-600 group-hover:text-blue-400 group-hover:translate-x-0.5 transition"
+                        />
+                      </div>
+                    </button>
                   </li>
                 ))}
               </ul>
