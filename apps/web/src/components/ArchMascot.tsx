@@ -26,9 +26,10 @@ export const ArchMascot: React.FC<ArchMascotProps> = ({
   const isAlert = mood === 'alert';
   const isSleeping = mood === 'sleeping';
 
-  const accentStroke = isAlert ? '#f59e0b' : isSleeping ? '#64748b' : '#22d3ee';
-  const secondaryGlow = isAlert ? '#ef4444' : isSleeping ? '#475569' : '#3b82f6';
-  const earFill = isAlert ? '#451a03' : isSleeping ? '#0f172a' : '#082f49';
+  const rimColor = isAlert ? '#fbbf24' : isSleeping ? '#64748b' : '#38bdf8';
+  const glowColor = isAlert ? '#f59e0b' : isSleeping ? '#475569' : '#22d3ee';
+  const innerEarFill = isAlert ? '#451a03' : isSleeping ? '#0f172a' : '#0c4a6e';
+  const noseColor = isAlert ? '#fbbf24' : isSleeping ? '#64748b' : '#7dd3fc';
 
   return (
     <svg
@@ -40,154 +41,224 @@ export const ArchMascot: React.FC<ArchMascotProps> = ({
       aria-label={label}
       aria-hidden={label ? undefined : true}
     >
-      {/* Blueprint corner calibration marks */}
+      {/* Subtle Blueprint corner calibration brackets */}
       <path
-        d="M8 16V8H16M80 8H88V16M88 80V88H80M16 88H8V80"
-        stroke={accentStroke}
+        d="M9 17V9H17M79 9H87V17M87 79V87H79M17 87H9V79"
+        stroke={glowColor}
         strokeOpacity="0.28"
-        strokeWidth="1.5"
+        strokeWidth="1.4"
         strokeLinecap="round"
       />
 
-      {/* Ambient lens halo when scanning */}
+      {/* Ambient scanning halo around camera-lens eye */}
       {isScanning && (
         <circle
-          cx="60"
-          cy="49"
-          r="18"
-          stroke={accentStroke}
-          strokeOpacity="0.35"
+          cx="61"
+          cy="48"
+          r="15"
+          stroke={glowColor}
+          strokeOpacity="0.45"
           strokeWidth="1.2"
-          strokeDasharray="4 3"
+          strokeDasharray="3.5 3"
           className="arch-mascot-scanring"
         />
       )}
 
-      {/* Left & Right Mechanical Cat Ears */}
+      {/* Left Cat Ear (curved organic feline profile) */}
       <path
-        d="M22 36L18 13L39 26Z"
-        fill="#0f172a"
-        stroke="#334155"
-        strokeWidth="2"
+        d="M21 39C18 27 19 14 23 12C27 10 36 18 41 25Z"
+        fill="#1e293b"
+        stroke={rimColor}
+        strokeOpacity="0.8"
+        strokeWidth="1.8"
         strokeLinejoin="round"
       />
-      <path d="M24 31L22 19L34 27Z" fill={earFill} stroke={accentStroke} strokeOpacity="0.7" strokeWidth="1" />
-
       <path
-        d="M74 36L78 13L57 26Z"
-        fill="#0f172a"
-        stroke="#334155"
-        strokeWidth="2"
-        strokeLinejoin="round"
-      />
-      <path d="M72 31L74 19L62 27Z" fill={earFill} stroke={accentStroke} strokeOpacity="0.7" strokeWidth="1" />
-
-      {/* Head Chassis */}
-      <path
-        d="M20 35C20 28 28 24 48 24C68 24 76 28 76 35L80 54C80 68 67 77 48 77C29 77 16 68 16 54L20 35Z"
-        fill="#0f172a"
-        stroke="#475569"
-        strokeWidth="2"
-      />
-
-      {/* Inner Blueprint Chassis Plate */}
-      <path
-        d="M24 37C24 32 31 28.5 48 28.5C65 28.5 72 32 72 37L75 53C75 64 64 72 48 72C32 72 21 64 21 53L24 37Z"
-        fill="#111827"
-        stroke={accentStroke}
-        strokeOpacity="0.22"
+        d="M24 33C22.5 25 23 18 25 17C27.5 16 33 21 36 26Z"
+        fill={innerEarFill}
+        stroke={glowColor}
+        strokeOpacity="0.65"
         strokeWidth="1"
+        strokeLinejoin="round"
       />
 
-      {/* Forehead Telemetry Crest */}
-      <path d="M44 28.5H52L50 34H46L44 28.5Z" fill={secondaryGlow} fillOpacity="0.5" />
-      <line x1="48" y1="24" x2="48" y2="28.5" stroke={accentStroke} strokeOpacity="0.6" strokeWidth="1.5" />
-
-      {/* Mechanical Whisker Traces */}
+      {/* Right Cat Ear (curved organic feline profile) */}
       <path
-        d="M11 51H22M13 57H23M85 51H74M83 57H73"
-        stroke={accentStroke}
+        d="M75 39C78 27 77 14 73 12C69 10 60 18 55 25Z"
+        fill="#1e293b"
+        stroke={rimColor}
+        strokeOpacity="0.8"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M72 33C73.5 25 73 18 71 17C68.5 16 63 21 60 26Z"
+        fill={innerEarFill}
+        stroke={glowColor}
+        strokeOpacity="0.65"
+        strokeWidth="1"
+        strokeLinejoin="round"
+      />
+
+      {/* Plump Rounded Feline Head */}
+      <path
+        d="M17 49C17 31 28 22 48 22C68 22 79 31 79 49C79 65 66 75 48 75C30 75 17 65 17 49Z"
+        fill="#1e293b"
+        stroke={rimColor}
+        strokeOpacity="0.85"
+        strokeWidth="2"
+      />
+
+      {/* Subtle inner cheek/face shading for depth against dark slate */}
+      <path
+        d="M21 50C21 36 30 27 48 27C66 27 75 36 75 50C75 63 64 71 48 71C32 71 21 63 21 50Z"
+        fill="#0f172a"
+      />
+
+      {/* Soft muzzle highlight */}
+      <ellipse cx="48" cy="60.5" rx="14.5" ry="9" fill="#1e293b" fillOpacity="0.65" />
+
+      {/* Subtle feline tabby / circuit forehead stripes */}
+      <path
+        d="M48 25V31M42.5 26.5L44.5 31.5M53.5 26.5L51.5 31.5"
+        stroke={rimColor}
         strokeOpacity="0.45"
         strokeWidth="1.5"
         strokeLinecap="round"
       />
 
-      {/* Right Optical Visor Eye (Left Side in View) */}
-      <rect
-        x="26"
-        y="42"
-        width="16"
-        height="13"
-        rx="4"
-        fill="#020617"
-        stroke="#334155"
-        strokeWidth="1.5"
+      {/* Delicate Whiskers (3 per cheek) */}
+      <path
+        d="M8 48.5Q15 47.5 22.5 50M7 54Q15 53.5 22.5 54.5M9 59.5Q16 58.5 23 58"
+        stroke={rimColor}
+        strokeOpacity="0.6"
+        strokeWidth="1.35"
+        strokeLinecap="round"
       />
+      <path
+        d="M88 48.5Q81 47.5 73.5 50M89 54Q81 53.5 73.5 54.5M87 59.5Q80 58.5 73 58"
+        stroke={rimColor}
+        strokeOpacity="0.6"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
+
+      {/* Left Eye: Expressive Feline Eye */}
       {isSleeping ? (
         <path
-          d="M29 49C31 51.5 37 51.5 39 49"
-          stroke={accentStroke}
-          strokeWidth="2"
+          d="M27.5 49Q34 53.5 40.5 49"
+          stroke={glowColor}
+          strokeWidth="2.2"
           strokeLinecap="round"
         />
       ) : (
-        <rect
-          x="29.5"
-          y="46.5"
-          width="9"
-          height="3.5"
-          rx="1.75"
-          fill={accentStroke}
-          className={isScanning ? 'arch-mascot-aperture' : undefined}
-        />
+        <g>
+          <ellipse
+            cx="34"
+            cy="48"
+            rx="7"
+            ry={isAlert ? '7.5' : '7'}
+            fill="#020617"
+            stroke={rimColor}
+            strokeOpacity="0.85"
+            strokeWidth="1.6"
+          />
+          <ellipse
+            cx="34"
+            cy="48"
+            rx="4.8"
+            ry={isAlert ? '5.4' : '5'}
+            fill={glowColor}
+            fillOpacity={isScanning ? '0.95' : '0.85'}
+            className={isScanning ? 'arch-mascot-aperture' : undefined}
+          />
+          {/* Feline pupil + bright catchlights */}
+          <ellipse cx="34" cy="48.2" rx={isAlert ? '1.7' : '2.1'} ry="3.6" fill="#020617" />
+          <circle cx="32.2" cy="45.8" r="1.7" fill="#f0f9ff" />
+          <circle cx="36" cy="50.2" r="0.8" fill="#e0f2fe" />
+          {isAlert && (
+            <path
+              d="M26.5 39.5L40.5 42.5"
+              stroke="#fbbf24"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
+          )}
+        </g>
       )}
 
-      {/* Left Camera-Aperture Lens Eye (Hero Optical Sensor) */}
-      <circle cx="60" cy="49" r="13.5" fill="#020617" stroke="#475569" strokeWidth="2" />
+      {/* Right Eye: Sleek Camera-Aperture Lens Eye (ArchLens Signature) */}
       <circle
-        cx="60"
-        cy="49"
-        r="10.5"
-        fill="#09152b"
-        stroke={accentStroke}
-        strokeOpacity="0.85"
-        strokeWidth="1.4"
+        cx="61"
+        cy="48"
+        r="11.2"
+        fill="#020617"
+        stroke={rimColor}
+        strokeOpacity="0.9"
+        strokeWidth="1.8"
       />
-      {/* Aperture iris blades */}
+      <circle
+        cx="61"
+        cy="48"
+        r="8.4"
+        fill="#082f49"
+        stroke={glowColor}
+        strokeOpacity="0.7"
+        strokeWidth="1.1"
+      />
+      {/* Aperture iris octagon */}
       <path
-        d="M60 39.5L65 44L68.5 49L65 54L60 58.5L55 54L51.5 49L55 44Z"
-        stroke={secondaryGlow}
+        d="M61 40.5L65.8 43.3L68 48L65.8 52.7L61 55.5L56.2 52.7L54 48L56.2 43.3Z"
+        fill="#0c1e38"
+        stroke={rimColor}
         strokeOpacity="0.65"
         strokeWidth="1"
-        fill="#0c1e38"
       />
       {isSleeping ? (
         <path
-          d="M54 49.5C56.5 52 63.5 52 66 49.5"
-          stroke={accentStroke}
-          strokeWidth="2"
+          d="M54.5 49Q61 53.5 67.5 49"
+          stroke={glowColor}
+          strokeWidth="2.2"
           strokeLinecap="round"
         />
       ) : (
         <g className={isScanning ? 'arch-mascot-aperture' : undefined}>
-          <circle cx="60" cy="49" r="5" fill={secondaryGlow} fillOpacity="0.35" />
-          <circle cx="60" cy="49" r="3.4" fill={accentStroke} />
-          <circle cx="61.8" cy="47.2" r="1.2" fill="#ecfeff" />
+          <circle cx="61" cy="48" r="4.4" fill={glowColor} fillOpacity="0.32" />
+          <circle cx="61" cy="48" r="2.9" fill={glowColor} />
+          <circle cx="59.4" cy="46.2" r="1.4" fill="#ecfeff" />
         </g>
       )}
 
-      {/* Nose & Precision Cat Mouth */}
-      <path d="M46 60H50L48 63L46 60Z" fill={accentStroke} fillOpacity="0.85" />
+      {/* Cute Inverted-Triangle Cat Nose */}
       <path
-        d="M42 66L45.5 67.5L48 64.5L50.5 67.5L54 66"
-        stroke="#64748b"
-        strokeWidth="1.5"
+        d="M45.2 56.8Q48 55.8 50.8 56.8Q49.4 59.8 48 60.4Q46.6 59.8 45.2 56.8Z"
+        fill={noseColor}
+      />
+
+      {/* Curved Cat Smile ("w") */}
+      <path
+        d="M48 60.3V62.8M41.5 62.5Q44.8 66.5 48 62.8Q51.2 66.5 54.5 62.5"
+        stroke="#94a3b8"
+        strokeWidth="1.6"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
 
-      {/* Collar Blueprint Node */}
-      <rect x="39" y="75" width="18" height="4" rx="2" fill="#1e293b" stroke={accentStroke} strokeOpacity="0.4" strokeWidth="1" />
+      {/* Collar & Blueprint Tag */}
+      <path
+        d="M34 74.5Q48 77.5 62 74.5"
+        stroke={rimColor}
+        strokeOpacity="0.5"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M48 76.5L51 80L48 83.5L45 80Z"
+        fill="#0f172a"
+        stroke={glowColor}
+        strokeOpacity="0.85"
+        strokeWidth="1.3"
+      />
     </svg>
   );
 };
