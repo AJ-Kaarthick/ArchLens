@@ -20,6 +20,7 @@ import type {
   ApiError,
   FileCategory,
   LandmarkSelection,
+  RetrievalEngine,
 } from '@archlens/shared';
 import { Button } from './ui/Button.tsx';
 import { Card, CardHeader, CardTitle, CardContent } from './ui/Card.tsx';
@@ -27,6 +28,8 @@ import { Badge } from './ui/Badge.tsx';
 import { Select } from './ui/Select.tsx';
 import { EmptyState } from './ui/EmptyState.tsx';
 import { CodeSnippetSkeleton } from './ui/Skeleton.tsx';
+import { ArchMascot } from './ArchMascot.tsx';
+import { formatSearchScoreMeta } from '../utils/searchScore.ts';
 
 interface SemanticSearchViewProps {
   repository: RepositoryMetadata;
@@ -105,32 +108,11 @@ export function SemanticSearchView({ repository, onSelectFile }: SemanticSearchV
     }
   };
 
-  const getScoreBadge = (score: number) => {
-    const percentage = Math.round(score * 100);
-    if (score >= 0.8) {
-      return (
-        <Badge variant="success" size="xs" mono>
-          {percentage}% match
-        </Badge>
-      );
-    }
-    if (score >= 0.6) {
-      return (
-        <Badge variant="primary" size="xs" mono>
-          {percentage}% match
-        </Badge>
-      );
-    }
-    if (score >= 0.4) {
-      return (
-        <Badge variant="warning" size="xs" mono>
-          {percentage}% match
-        </Badge>
-      );
-    }
+  const getScoreBadge = (score: number, engine?: RetrievalEngine) => {
+    const meta = formatSearchScoreMeta(score, engine);
     return (
-      <Badge variant="neutral" size="xs" mono>
-        {percentage}% match
+      <Badge variant={meta.variant} size="xs" mono title={meta.tooltip}>
+        {meta.label}
       </Badge>
     );
   };
@@ -199,7 +181,7 @@ export function SemanticSearchView({ repository, onSelectFile }: SemanticSearchV
               id="fallback-details-drawer"
               role="region"
               aria-label="Retrieval mode explanation"
-              className={`p-3.5 border rounded-xl space-y-1.5 text-xs animate-in fade-in duration-150 ${
+              className={`p-3.5 border rounded-xl space-y-1.5 text-xs transition-opacity duration-150 ${
                 searchResponse.fallback
                   ? 'bg-amber-950/30 border-amber-800/50 text-amber-200/90'
                   : 'bg-cyan-950/30 border-cyan-800/50 text-cyan-200/90'
@@ -274,9 +256,9 @@ export function SemanticSearchView({ repository, onSelectFile }: SemanticSearchV
               e.preventDefault();
               handleSearch();
             }}
-            className="flex flex-col sm:flex-row gap-2.5"
+            className="flex flex-col lg:flex-row gap-2.5"
           >
-            <div className="relative flex-1">
+            <div className="relative flex-1 min-w-0">
               <Search
                 className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
                 size={16}
@@ -301,7 +283,7 @@ export function SemanticSearchView({ repository, onSelectFile }: SemanticSearchV
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <Select
                 value={selectedCategory}
                 onChange={(e) => setSelectedCategory(e.target.value as FileCategory | '')}
@@ -387,17 +369,26 @@ export function SemanticSearchView({ repository, onSelectFile }: SemanticSearchV
       {/* Search Results Display */}
       {!loading && searchResponse && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between px-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <span className="text-xs font-semibold text-slate-300">
               Matched {searchResponse.totalMatches} relevant code{' '}
               {searchResponse.totalMatches === 1 ? 'slice' : 'slices'} for &ldquo;
               {searchResponse.query}&rdquo;
             </span>
+            {searchResponse.results.length > 0 && (
+              <span
+                className="text-[11px] text-slate-500 font-mono"
+                title={formatSearchScoreMeta(0.5, searchResponse.engine).tooltip}
+              >
+                {formatSearchScoreMeta(0.5, searchResponse.engine).kindLabel} (not a calibrated
+                probability)
+              </span>
+            )}
           </div>
 
           {searchResponse.results.length === 0 ? (
             <EmptyState
-              icon={<Code2 size={24} />}
+              icon={<ArchMascot size="sm" mood="sleeping" />}
               title="No matching code slices found"
               description="No code chunks exceeded the similarity threshold for this query. Try using broader keywords or clearing the category filter."
             />
@@ -410,7 +401,7 @@ export function SemanticSearchView({ repository, onSelectFile }: SemanticSearchV
                 >
                   {/* Card Header */}
                   <div className="bg-slate-950/70 px-4 py-2.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <Code2 size={15} className="text-cyan-400 shrink-0" />
                       <button
                         type="button"
@@ -434,7 +425,7 @@ export function SemanticSearchView({ repository, onSelectFile }: SemanticSearchV
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {item.language && (
                         <Badge variant="neutral" size="xs" mono>
                           {item.language}
@@ -443,7 +434,7 @@ export function SemanticSearchView({ repository, onSelectFile }: SemanticSearchV
                       <Badge variant="neutral" size="xs" mono>
                         {item.category}
                       </Badge>
-                      {getScoreBadge(item.score)}
+                      {getScoreBadge(item.score, searchResponse.engine)}
 
                       <button
                         type="button"
@@ -477,7 +468,7 @@ export function SemanticSearchView({ repository, onSelectFile }: SemanticSearchV
       {/* Initial Empty State */}
       {!searchResponse && !loading && !error && (
         <EmptyState
-          icon={<Search size={24} className="text-cyan-400" />}
+          icon={<ArchMascot size="sm" mood="idle" />}
           title="Explore Implementation Slices"
           description="Type a natural language concept above or pick one of the example queries to discover where features, patterns, and modules are defined across the repository."
         />

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   ARCHLENS_VERSION,
   type AnalysisResult,
@@ -19,6 +19,9 @@ import { AIInsightsView } from './components/AIInsightsView.tsx';
 import { SemanticSearchView } from './components/SemanticSearchView.tsx';
 import { ExecutionView } from './components/ExecutionView.tsx';
 import { RecentlyAnalyzed } from './components/RecentlyAnalyzed.tsx';
+import { IntroSplash } from './components/IntroSplash.tsx';
+import { ArchMascot } from './components/ArchMascot.tsx';
+import { shouldShowIntro } from './utils/introState.ts';
 import {
   parseRoute,
   buildRepoUrl,
@@ -82,6 +85,11 @@ export function App() {
     execution: false,
     semanticIndex: true,
   });
+  const [capabilitiesReady, setCapabilitiesReady] = useState(false);
+  const [showIntro, setShowIntro] = useState(() => shouldShowIntro());
+  const handleIntroComplete = useCallback(() => {
+    setShowIntro(false);
+  }, []);
 
   const [landmarkContent, setLandmarkContent] = useState<LandmarkContent | null>(null);
   const [landmarkSelection, setLandmarkSelection] = useState<LandmarkSelection | null>(null);
@@ -98,7 +106,7 @@ export function App() {
     landmarkCacheRef.current.syncScope(fullName, analysis?.commitSha ?? null);
   }, [analysis]);
 
-  // Fetch server capabilities on mount
+  // Fetch server capabilities once on mount
   useEffect(() => {
     let cancelled = false;
     fetch('/api/capabilities')
@@ -109,21 +117,32 @@ export function App() {
       .then((caps) => {
         if (!cancelled && caps) {
           setCapabilities(caps);
-          if (!caps.execution && activeTab === 'execution') {
-            setActiveTab('overview');
-            if (currentRoute.type === 'repo') {
-              navigateTo(buildRepoUrl(currentRoute.owner, currentRoute.repo, 'overview'), { replace: true });
-            }
-          }
         }
       })
       .catch(() => {
         // Retain safe defaults if capabilities probe fails
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setCapabilitiesReady(true);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [activeTab, currentRoute]);
+  }, []);
+
+  // Ensure execution tab is exited if capabilities report execution disabled
+  useEffect(() => {
+    if (capabilitiesReady && !capabilities.execution && activeTab === 'execution') {
+      setActiveTab('overview');
+      if (currentRoute.type === 'repo') {
+        navigateTo(buildRepoUrl(currentRoute.owner, currentRoute.repo, 'overview'), {
+          replace: true,
+        });
+      }
+    }
+  }, [capabilitiesReady, capabilities.execution, activeTab, currentRoute]);
 
   // Subscribe to browser navigation events (popstate and programmatic navigateTo)
   useEffect(() => {
@@ -443,10 +462,13 @@ export function App() {
   const hasReadme = analysis?.tree.some((t) => t.name.toLowerCase() === 'readme.md') ?? false;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-blue-500/30 selection:text-blue-200">
+    <div className="min-h-screen bg-slate-950 bg-blueprint-grid text-slate-100 flex flex-col font-sans selection:bg-blue-500/30 selection:text-blue-200">
+      {showIntro && (
+        <IntroSplash capabilitiesReady={capabilitiesReady} onComplete={handleIntroComplete} />
+      )}
       {/* Top Header / App Shell */}
-      <header className="border-b border-slate-800/80 bg-slate-900/80 backdrop-blur-md sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <header className="border-b border-slate-800/80 bg-slate-900/85 backdrop-blur-md sticky top-0 z-40">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -489,7 +511,7 @@ export function App() {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
         {/* Repository Ingestion Bar */}
         <Card variant="elevated" className="space-y-4">
           <CardHeader className="pb-0 border-b-0">
@@ -585,8 +607,10 @@ export function App() {
 
         {/* Loading Progress State */}
         {loading && (
-          <div className="p-8 rounded-2xl bg-slate-900/60 border border-slate-800/80 space-y-4 text-center">
-            <div className="w-10 h-10 border-2 border-blue-500/20 border-t-blue-500 rounded-full animate-spin mx-auto" />
+          <div className="p-8 rounded-2xl bg-slate-900/70 border border-cyan-500/20 space-y-4 text-center">
+            <div className="flex justify-center">
+              <ArchMascot size="md" mood="scanning" />
+            </div>
             <div className="space-y-1">
               <h3 className="text-sm font-semibold text-white">Analyzing Repository Architecture</h3>
               <p className="text-xs text-slate-400 max-w-md mx-auto">
@@ -614,14 +638,22 @@ export function App() {
                 : 'bg-red-950/40 border-red-800/80 text-red-200'
             }`}
           >
+            <ArchMascot size="sm" mood="alert" className="hidden sm:block mt-0.5" />
             {error.isRateLimit ? (
-              <Clock size={20} className="text-amber-400 shrink-0 mt-0.5" />
+              <Clock size={20} className="text-amber-400 shrink-0 mt-0.5 sm:hidden" />
             ) : (
-              <AlertCircle size={20} className="text-red-400 shrink-0 mt-0.5" />
+              <AlertCircle size={20} className="text-red-400 shrink-0 mt-0.5 sm:hidden" />
             )}
-            <div className="space-y-1 flex-1">
-              <div className="font-semibold text-sm">
-                {error.isRateLimit ? 'GitHub API Rate Limit Reached' : error.error || 'Analysis Error'}
+            <div className="space-y-1 flex-1 min-w-0">
+              <div className="font-semibold text-sm flex items-center gap-2">
+                {error.isRateLimit ? (
+                  <Clock size={15} className="text-amber-400 shrink-0 hidden sm:inline" />
+                ) : (
+                  <AlertCircle size={15} className="text-red-400 shrink-0 hidden sm:inline" />
+                )}
+                <span>
+                  {error.isRateLimit ? 'GitHub API Rate Limit Reached' : error.error || 'Analysis Error'}
+                </span>
               </div>
               <p className="text-xs opacity-90 leading-relaxed">{error.message}</p>
               {error.suggestedAction && (
@@ -636,8 +668,8 @@ export function App() {
         {/* Unanalyzed Repository State */}
         {unanalyzedRepo && !loading && !analysis && (
           <Card variant="elevated" className="p-8 text-center space-y-4 max-w-xl mx-auto my-8">
-            <div className="w-12 h-12 rounded-2xl bg-blue-500/10 text-blue-400 border border-blue-500/20 flex items-center justify-center mx-auto">
-              <Github size={24} />
+            <div className="flex justify-center">
+              <ArchMascot size="md" mood="idle" />
             </div>
             <div className="space-y-1.5">
               <CardTitle className="text-lg justify-center">Repository Not Yet Analyzed</CardTitle>
@@ -669,8 +701,8 @@ export function App() {
         {/* Invalid Route State */}
         {currentRoute.type === 'invalid' && !loading && (
           <Card variant="elevated" className="p-8 text-center space-y-4 max-w-xl mx-auto my-8">
-            <div className="w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-400 border border-amber-500/20 flex items-center justify-center mx-auto">
-              <AlertCircle size={24} />
+            <div className="flex justify-center">
+              <ArchMascot size="md" mood="alert" />
             </div>
             <div className="space-y-1.5">
               <CardTitle className="text-lg justify-center">Invalid Route</CardTitle>
@@ -751,17 +783,21 @@ export function App() {
             </div>
 
             {/* Explanatory Banner */}
-            <div className="bg-slate-900/50 border border-slate-800/80 rounded-xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-slate-400">
-              <div className="space-y-1">
-                <div className="font-semibold text-slate-300 flex items-center gap-2">
-                  <span>How ArchLens Works Under the Hood</span>
+            <div className="bg-slate-900/60 border border-cyan-500/15 rounded-xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-slate-400">
+              <div className="flex items-start sm:items-center gap-4">
+                <ArchMascot size="md" mood="idle" className="hidden sm:block" />
+                <div className="space-y-1">
+                  <div className="font-semibold text-slate-200 flex items-center gap-2">
+                    <span>How ArchLens Works Under the Hood</span>
+                  </div>
+                  <p className="text-slate-400 max-w-2xl leading-relaxed">
+                    ArchLens ingestion and analysis never execute or clone repository code, operating
+                    purely via bounded GitHub REST APIs (10k items, 256 KB landmark previews). Host
+                    execution and live preview are optional, restricted host-process subsystems disabled by
+                    default across all environments. PostgreSQL persists analysis snapshots with instant,
+                    token-free cached explanation retrieval.
+                  </p>
                 </div>
-                <p className="text-slate-400 max-w-2xl leading-relaxed">
-                  ArchLens ingestion and analysis never execute or clone repository code, operating
-                  purely via bounded GitHub REST APIs (10k items, 256 KB landmark previews). Host
-                  execution and live preview are optional, restricted host-process subsystems disabled by
-                  default in production deployments. PostgreSQL persists analysis snapshots with instant, token-free cached explanation retrieval.
-                </p>
               </div>
 
               <button
