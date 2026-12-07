@@ -724,7 +724,34 @@ export function App() {
 
         {/* Onboarding / Empty State (when no repo analyzed yet) */}
         {!analysis && !loading && !unanalyzedRepo && currentRoute.type === 'home' && (
-          <div className="space-y-8 py-4">
+          <div className="space-y-6 py-2">
+            {/* Home Mascot Welcome Strip */}
+            <div className="relative overflow-hidden rounded-2xl bg-slate-900/80 border border-cyan-500/20 px-5 py-4 shadow-lg shadow-cyan-950/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="p-2 rounded-2xl bg-slate-950/90 border border-slate-800/90 shrink-0 shadow-inner">
+                  <ArchMascot size="md" mood="idle" label="ArchLens Cat Mascot" />
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-cyan-950/60 text-cyan-300 border border-cyan-500/25">
+                      Precision Blueprint Explorer
+                    </span>
+                    <span className="text-xs font-medium text-cyan-300/95">
+                      See the architecture before you read a single line.
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400 leading-relaxed max-w-2xl">
+                    Deterministic repository structure, evidence-linked Start Here reading order, and commit-pinned Code Peek—no cloning required.
+                  </p>
+                </div>
+              </div>
+
+              <div className="hidden lg:flex items-center gap-2 text-[11px] font-mono text-slate-400 bg-slate-950/80 px-3 py-1.5 rounded-lg border border-slate-800 shrink-0">
+                <CheckCircle2 size={13} className="text-emerald-400" />
+                <span>Deterministic First · Zero Clone</span>
+              </div>
+            </div>
+
             {/* Recently Analyzed Repositories */}
             <RecentlyAnalyzed onSelectRepo={handleSelectRecentRepo} disabled={loading} />
 
@@ -784,20 +811,17 @@ export function App() {
 
             {/* Explanatory Banner */}
             <div className="bg-slate-900/60 border border-cyan-500/15 rounded-xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-slate-400">
-              <div className="flex items-start sm:items-center gap-4">
-                <ArchMascot size="md" mood="idle" className="hidden sm:block" />
-                <div className="space-y-1">
-                  <div className="font-semibold text-slate-200 flex items-center gap-2">
-                    <span>How ArchLens Works Under the Hood</span>
-                  </div>
-                  <p className="text-slate-400 max-w-2xl leading-relaxed">
-                    ArchLens ingestion and analysis never execute or clone repository code, operating
-                    purely via bounded GitHub REST APIs (10k items, 256 KB landmark previews). Host
-                    execution and live preview are optional, restricted host-process subsystems disabled by
-                    default across all environments. PostgreSQL persists analysis snapshots with instant,
-                    token-free cached explanation retrieval.
-                  </p>
+              <div className="space-y-1">
+                <div className="font-semibold text-slate-200 flex items-center gap-2">
+                  <span>How ArchLens Works Under the Hood</span>
                 </div>
+                <p className="text-slate-400 max-w-2xl leading-relaxed">
+                  ArchLens ingestion and analysis never execute or clone repository code, operating
+                  purely via bounded GitHub REST APIs (10k items, 256 KB landmark previews). Host
+                  execution and live preview are optional, restricted host-process subsystems disabled by
+                  default across all environments. PostgreSQL persists analysis snapshots with instant,
+                  token-free cached explanation retrieval.
+                </p>
               </div>
 
               <button
