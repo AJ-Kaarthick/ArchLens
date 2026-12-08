@@ -5,7 +5,7 @@ import {
   Sparkles,
   Clock,
   AlertCircle,
-  ExternalLink,
+  FileCode2,
   Database,
   Copy,
   Check,
@@ -414,11 +414,14 @@ export function SemanticSearchView({ repository, onSelectFile }: SemanticSearchV
                             highlightEndLine: item.endLine,
                           })
                         }
-                        className="text-xs font-mono font-semibold text-cyan-300 hover:text-cyan-200 hover:underline flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan-500"
-                        title="Click to inspect code peek"
+                        className="text-xs font-mono font-semibold text-cyan-300 hover:text-cyan-200 hover:underline flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan-500"
+                        title="Open in Code Peek"
                       >
-                        {item.filePath}
-                        <ExternalLink size={11} className="opacity-70" />
+                        <FileCode2 size={12} className="text-cyan-400 shrink-0" />
+                        <span>{item.filePath}</span>
+                        <span className="text-[10px] font-sans font-medium uppercase tracking-wider px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/25 text-cyan-300 no-underline">
+                          Code Peek
+                        </span>
                       </button>
                       <span className="text-[11px] text-slate-500 font-mono">
                         (lines {item.startLine}–{item.endLine})

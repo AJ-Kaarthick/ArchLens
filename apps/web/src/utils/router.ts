@@ -1,5 +1,6 @@
 export type TabId =
   | 'overview'
+  | 'map'
   | 'ai'
   | 'search'
   | 'tech'
@@ -9,6 +10,7 @@ export type TabId =
 
 export const VALID_TABS: readonly TabId[] = [
   'overview',
+  'map',
   'ai',
   'search',
   'tech',
@@ -27,7 +29,7 @@ export type ParsedRoute =
  * Supported routes:
  * - /
  * - /repos/:owner/:repo
- * - /repos/:owner/:repo?tab=overview|ai|search|tech|metrics|tree|execution
+ * - /repos/:owner/:repo?tab=overview|map|ai|search|tech|metrics|tree|execution
  */
 export function parseRoute(pathname: string, search: string = ''): ParsedRoute {
   const cleanPath = (pathname || '/').trim();
