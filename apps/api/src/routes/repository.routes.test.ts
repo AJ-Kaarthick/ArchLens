@@ -422,4 +422,43 @@ describe('Repository Fastify Routes', () => {
     expect(notFoundRes.statusCode).toBe(404);
     expect(JSON.parse(notFoundRes.body).error).toBe('NotFound');
   });
+
+  it('sets immutable Cache-Control header only for 40-char commit SHA refs on /landmark-content', async () => {
+    const mockService = {
+      analyze: vi.fn(),
+      getLatestAnalysis: vi.fn(),
+      getLandmarkContent: vi.fn().mockResolvedValue(mockLandmark),
+    } as unknown as RepositoryService;
+
+    const app = buildApp({ logger: false, repositoryService: mockService });
+    const commitSha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+
+    const shaRes = await app.inject({
+      method: 'GET',
+      url: `/api/repositories/owner/repo/landmark-content?path=package.json&ref=${commitSha}`,
+    });
+    expect(shaRes.statusCode).toBe(200);
+    expect(shaRes.headers['cache-control']).toBe('public, max-age=3600, immutable');
+
+    const branchRes = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/owner/repo/landmark-content?path=package.json&ref=main',
+    });
+    expect(branchRes.statusCode).toBe(200);
+    expect(branchRes.headers['cache-control']).toBe('no-cache');
+
+    const shortShaRes = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/owner/repo/landmark-content?path=package.json&ref=a1b2c3d',
+    });
+    expect(shortShaRes.statusCode).toBe(200);
+    expect(shortShaRes.headers['cache-control']).toBe('no-cache');
+
+    const unpinnedRes = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/owner/repo/landmark-content?path=package.json',
+    });
+    expect(unpinnedRes.statusCode).toBe(200);
+    expect(unpinnedRes.headers['cache-control']).toBe('no-cache');
+  });
 });

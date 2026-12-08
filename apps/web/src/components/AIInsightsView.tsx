@@ -5,6 +5,7 @@ import type {
   ExplainResponse,
   EvidenceCitation,
   InsightResponse,
+  LandmarkSelection,
 } from '@archlens/shared';
 import ReactMarkdown from 'react-markdown';
 import {
@@ -22,7 +23,7 @@ import {
   Database,
   Clock,
   AlertCircle,
-  ExternalLink,
+  FileCode2,
   ShieldCheck,
   Info,
   History,
@@ -31,9 +32,11 @@ import { Button } from './ui/Button.tsx';
 import { Card, CardHeader, CardTitle, CardContent } from './ui/Card.tsx';
 import { Badge } from './ui/Badge.tsx';
 import { Skeleton, CardSkeleton } from './ui/Skeleton.tsx';
+import { buildSelectionFromCitation } from '../utils/citationSelection.ts';
 
 interface AIInsightsViewProps {
   analysis: AnalysisResult;
+  onSelectLandmark?: (_selection: LandmarkSelection) => void;
   onSelectFile?: (_path: string) => void;
 }
 
@@ -84,7 +87,11 @@ const INITIAL_TOPIC_STATES: Record<ExplainTopic, TopicState> = {
   entrypoints: { status: 'idle', data: null, isStale: false, error: null, retryAt: null },
 };
 
-export const AIInsightsView: React.FC<AIInsightsViewProps> = ({ analysis, onSelectFile }) => {
+export const AIInsightsView: React.FC<AIInsightsViewProps> = ({
+  analysis,
+  onSelectLandmark,
+  onSelectFile,
+}) => {
   const [selectedTopic, setSelectedTopic] = useState<ExplainTopic>('overview');
   const [targetInput, setTargetInput] = useState('');
   const [topicStates, setTopicStates] = useState<Record<ExplainTopic, TopicState>>(INITIAL_TOPIC_STATES);
@@ -376,14 +383,22 @@ export const AIInsightsView: React.FC<AIInsightsViewProps> = ({ analysis, onSele
           </p>
         )}
 
-        {isPath && onSelectFile && (
+        {isPath && (onSelectLandmark || onSelectFile) && (
           <button
             type="button"
-            onClick={() => onSelectFile(citation.reference)}
-            className="pt-1 text-[11px] text-blue-400 hover:text-blue-300 inline-flex items-center gap-1 font-medium transition cursor-pointer self-start"
+            onClick={() => {
+              const selection = buildSelectionFromCitation(citation);
+              if (onSelectLandmark) {
+                onSelectLandmark(selection);
+              } else if (onSelectFile) {
+                onSelectFile(selection.path);
+              }
+            }}
+            className="pt-1 text-[11px] text-blue-400 hover:text-blue-300 inline-flex items-center gap-1.5 font-medium transition cursor-pointer self-start"
+            title="Open in Code Peek"
           >
-            <span>Inspect Landmark Content</span>
-            <ExternalLink size={10} />
+            <FileCode2 size={12} />
+            <span>Code Peek</span>
           </button>
         )}
       </div>

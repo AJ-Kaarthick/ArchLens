@@ -232,6 +232,8 @@ export function createRepositoryRoutes(
       }
     });
 
+    const COMMIT_SHA_REGEX = /^[0-9a-f]{40}$/i;
+
     // 4. GET /api/repositories/:owner/:repo/landmark-content
     fastify.get('/api/repositories/:owner/:repo/landmark-content', async (request, reply) => {
       const { owner: rawOwner, repo: rawRepo } = request.params as {
@@ -260,6 +262,13 @@ export function createRepositoryRoutes(
           cleanRef,
           excerptParams
         );
+
+        const isImmutableRef = cleanRef !== undefined && COMMIT_SHA_REGEX.test(cleanRef);
+        reply.header(
+          'Cache-Control',
+          isImmutableRef ? 'public, max-age=3600, immutable' : 'no-cache'
+        );
+
         return reply.status(200).send(content);
       } catch (err: unknown) {
         if (err instanceof LandmarkValidationError) {

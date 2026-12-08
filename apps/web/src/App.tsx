@@ -11,6 +11,7 @@ import {
 } from '@archlens/shared';
 import { RepoHeader } from './components/RepoHeader.tsx';
 import { ArchitectureView } from './components/ArchitectureView.tsx';
+import { ArchitectureMapView } from './components/ArchitectureMapView.tsx';
 import { TechStackView } from './components/TechStackView.tsx';
 import { MetricsView } from './components/MetricsView.tsx';
 import { FileTreeExplorer } from './components/FileTreeExplorer.tsx';
@@ -37,6 +38,7 @@ import {
 } from './utils/landmarkCache.ts';
 import {
   Layers,
+  Network,
   Cpu,
   BarChart3,
   FolderTree,
@@ -871,6 +873,22 @@ export function App() {
 
               <button
                 role="tab"
+                id="tab-map"
+                aria-selected={activeTab === 'map'}
+                aria-controls="panel-map"
+                onClick={() => handleTabChange('map')}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  activeTab === 'map'
+                    ? 'bg-blue-600 text-white shadow-sm shadow-blue-900/30'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                }`}
+              >
+                <Network size={14} className={activeTab === 'map' ? 'text-white' : 'text-sky-400'} />
+                Architecture Map
+              </button>
+
+              <button
+                role="tab"
                 id="tab-ai"
                 aria-selected={activeTab === 'ai'}
                 aria-controls="panel-ai"
@@ -985,11 +1003,20 @@ export function App() {
                 </div>
               )}
 
+              {activeTab === 'map' && (
+                <div role="tabpanel" id="panel-map" aria-labelledby="tab-map" tabIndex={0}>
+                  <ArchitectureMapView
+                    analysis={analysis}
+                    onSelectLandmark={handleSelectLandmarkInfo}
+                  />
+                </div>
+              )}
+
               {activeTab === 'ai' && (
                 <div role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" tabIndex={0}>
                   <AIInsightsView
                     analysis={analysis}
-                    onSelectFile={(path) => handleFetchLandmark(path)}
+                    onSelectLandmark={handleSelectLandmarkInfo}
                   />
                 </div>
               )}
