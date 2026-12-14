@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ARCHLENS_VERSION } from '@archlens/shared';
 import { ArchMascot } from './ArchMascot.tsx';
 import {
   getIntroDurationMs,
@@ -74,7 +75,7 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({ capabilitiesReady, onC
           <div className="inline-flex items-baseline gap-2.5">
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">ArchLens</h1>
             <span className="text-[11px] uppercase font-mono px-2 py-0.5 rounded bg-slate-950 text-cyan-300 border border-cyan-500/30">
-              v1.1.0
+              v{ARCHLENS_VERSION}
             </span>
           </div>
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">

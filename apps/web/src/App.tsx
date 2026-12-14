@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
+  ARCHLENS_VERSION,
+  buildOnboardingBrief,
   type AnalysisResult,
   type LandmarkContent,
   type LandmarkSelection,
@@ -485,7 +487,7 @@ export function App() {
                   ArchLens
                 </span>
                 <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700/60">
-                  v1.1.0
+                  v{ARCHLENS_VERSION}
                 </span>
               </div>
             </button>
@@ -845,6 +847,26 @@ export function App() {
               analyzedAt={analysis.analyzedAt}
               hasReadme={hasReadme}
               onViewReadme={() => handleFetchLandmark('README.md')}
+              onCopyOnboardingBrief={async () => {
+                try {
+                  await navigator.clipboard.writeText(buildOnboardingBrief(analysis));
+                  return true;
+                } catch {
+                  return false;
+                }
+              }}
+              onDownloadOnboardingBrief={() => {
+                const brief = buildOnboardingBrief(analysis);
+                const blob = new Blob([brief], { type: 'text/markdown;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = 'ARCHITECTURE.md';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(url);
+              }}
               onNewAnalysis={handleResetAnalysis}
             />
 

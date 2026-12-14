@@ -8,7 +8,7 @@ ArchLens is an open-source platform that enables developers, contributors, and t
 
 ## Project Status
 
-**Current Status:** ArchLens v1.0.0 — Production Ready.
+**Current Status:** ArchLens v1.2.0 — Production Ready.
 
 ArchLens features a fully functional, deterministic repository analysis engine (with evidence-linked *Start Here* reading guidance and commit-pinned Interactive Landmark Code Peek), paired with an optional, grounded AI reasoning layer with multi-tier fallback, intelligent code chunking with hybrid/semantic/lexical search (`pgvector` with relational cosine and lexical fallbacks), a refined, accessible React developer explorer, an optional host execution and live preview subsystem (`ENABLE_UNSAFE_DEV_SANDBOX=false` by default across all environments), production-ready Drizzle migrations, in-memory rate limiting, and unprivileged Docker containerization.
 
@@ -36,6 +36,9 @@ ArchLens solves this by establishing a **factual, deterministic baseline** as it
 - **Hardened Entrypoint, Landmark & Multi-Repo Analyzer Detection:** Explicitly excludes test fixtures, mocks, barrel files, and test directories (`fixtures/`, `__fixtures__/`, `__mocks__/`, `tests/`) from being classified as primary entrypoints or production landmarks, deduplicates workspace globs, and refines Python/Go/Rust ecosystem guidance so both single-package repos and monorepos like `facebook/react` surface real entrypoints (`packages/react/index.js`, etc.).
 - **Evidence-Linked *Start Here: Recommended Reading Order*:** Generates a deterministic `architecture.readingGuidance` sequence grounded in verified manifest declarations, repository structure, and language conventions (`evidence` and `evidenceSource`).
 - **Commit-Pinned Interactive Landmark Navigation & Bounded Code Peek:** Opens landmarks and reading-order steps pinned to the analyzed `commitSha` in `LandmarkViewer` with Prev/Next reading-order stepping, bounded excerpt retrieval (`mode`, `startLine`, `maxLines`), line-number gutters, Semantic Search line highlighting, and dependency-free pure-React lexical syntax highlighting.
+- **Interactive Architecture Map (`?tab=map`) & Grab-to-Pan Canvas:** Pure-TypeScript layered Precision Blueprint graph (`buildArchitectureGraph` in `@archlens/shared`), native pointer grab-to-pan (`cursor-grab` / `cursor-grabbing`), cursor-anchored wheel/pinch zoom (`mapViewport.ts`), layer visibility toggles, interactive node inspector with Code Peek, one-click Mermaid (`.mmd`) / standalone `.svg` exports, and immutable `Cache-Control` headers for explicit 40-character commit SHA refs on `/landmark-content`.
+- **One-Click `ARCHITECTURE.md` Onboarding Brief:** Copy or download a deterministic, copy-paste-ready `ARCHITECTURE.md` onboarding brief (`buildOnboardingBrief` in `@archlens/shared`) combining repository metadata, workspaces, *Start Here* reading order, entrypoints, landmarks, tech stack, structural metrics, and an embedded Mermaid diagram.
+- **Local Stdio MCP Server (`@archlens/mcp`):** Model Context Protocol stdio server under `packages/mcp` exposing 8 deterministic tools (`analyze_repository`, `get_latest_analysis`, `get_architecture_map`, `generate_onboarding_brief`, `peek_code`, `search_repository`, `list_recent_repositories`, `get_capabilities`) over HTTP against `ARCHLENS_API_URL`.
 - **Structural Metrics:** Computes language breakdowns, file category distributions, total bytes, and identifies top 10 largest files.
 - **Semantic, Hybrid & Lexical Code Retrieval:** Line-aware chunking engine (50 lines per chunk, 10-line overlap) for source, doc, and config files with `lexical`, `semantic`, and `hybrid` search modes, metadata filtering (category and limit in the UI; `pathPrefix` at the API level), similarity score ranking, and execution timing—operating purely on indexed text slices without executing repository code.
 - **Multi-Tier Search & Vector Persistence:** PostgreSQL `code_chunks` table supporting native `pgvector` (HNSW cosine distance) when the extension is available, with automatic relational in-memory cosine fallback and chunk/tree lexical fallbacks (`chunk_lexical`, `unindexed_tree`) when embeddings are unavailable or unindexed.
@@ -74,7 +77,8 @@ ArchLens/
 │   ├── api/          # Fastify backend service, Drizzle ORM, GitHub ingestion & analyzer
 │   └── web/          # React 18 + Vite frontend explorer UI with Tailwind CSS
 ├── packages/
-│   ├── shared/       # Zod contracts, schemas, and shared TypeScript domain types
+│   ├── shared/       # Zod contracts, deterministic graph builder, onboarding brief & domain types
+│   ├── mcp/          # Local stdio MCP server exposing ArchLens tools over HTTP
 │   ├── tsconfig/     # Base TypeScript compiler configuration
 │   └── eslint-config/# Shared ESLint and Prettier rules
 └── docs/             # Technical specifications, roadmap, and design docs
@@ -244,6 +248,24 @@ pnpm --filter @archlens/web dev
 ```
 
 Visit **`http://localhost:5173`** in your browser.
+
+### 7. MCP Server Setup (Claude Code / Cursor / Antigravity)
+
+Build the shared and MCP packages, ensure the ArchLens API server is running (default `http://localhost:3000`), and configure your MCP client to launch `packages/mcp/dist/index.js` over stdio:
+
+```json
+{
+  "mcpServers": {
+    "archlens": {
+      "command": "node",
+      "args": ["/path/to/ArchLens/packages/mcp/dist/index.js"],
+      "env": {
+        "ARCHLENS_API_URL": "http://localhost:3000"
+      }
+    }
+  }
+}
+```
 
 ---
 
@@ -434,7 +456,9 @@ Standardized health probes for container orchestration and monitoring:
 - **[x] Phase 6:** Client-agnostic sandboxed repository execution and live preview subsystem.
 - **[x] Phase 7:** Productionization, URL routing, database migrations, resilience, containerization, and CI.
 - **[x] Post-v1 Quality & Resilience (PRs #1–#6):** Audit hardening, independent AI failover verification (deterministic mock HTTP tests), evidence-linked *Start Here* reading order, commit-pinned Landmark Code Peek, multi-repo analyzer hardening, and Gemini model lifecycle / `404` / `AI_DISABLED` hardening.
-- **[ ] Phase 8+:** _Planned_ — Browser extensions and companion desktop applications.
+- **[x] v1.1.0:** Interactive Architecture Map (`?tab=map`), grab-to-pan & cursor-anchored zoom, Mermaid/SVG export, unified Code Peek citations, and commit-pinned `Cache-Control` headers.
+- **[x] v1.2.0:** Shared graph & `ARCHITECTURE.md` Onboarding Brief generator (`@archlens/shared`), one-click Web brief copy/download, and `@archlens/mcp` local stdio MCP server.
+- **[ ] v1.3+:** _Planned_ — Modular ecosystem analyzer plugins (`node`, `python`, `go`, `rust`), static import graph hotspot detection, and companion client integrations.
 
 ---
 
