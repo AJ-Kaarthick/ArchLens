@@ -1,4 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { AnalysisResult, LandmarkSelection } from '@archlens/shared';
 import {
   Network,
@@ -19,6 +26,14 @@ import {
   type ArchitectureGraphNode,
   type GraphNodeKind,
 } from '../utils/architectureGraph.ts';
+import {
+  MAX_SCALE,
+  MIN_SCALE,
+  computeFitViewport,
+  isDragGesture,
+  zoomAtPoint,
+  type ViewportState,
+} from '../utils/mapViewport.ts';
 import { Card, CardHeader, CardTitle, CardContent } from './ui/Card.tsx';
 import { Badge } from './ui/Badge.tsx';
 import { Button } from './ui/Button.tsx';
@@ -107,9 +122,23 @@ export const ArchitectureMapView: React.FC<ArchitectureMapViewProps> = ({
   const graph = useMemo(() => buildArchitectureGraph(analysis), [analysis]);
   const mermaidText = useMemo(() => serializeGraphToMermaid(graph), [graph]);
 
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originTx: number;
+    originTy: number;
+    hasDragged: boolean;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
+
   const [selectedNodeId, setSelectedNodeId] = useState<string>('node_repo_root');
-  const [zoomMode, setZoomMode] = useState<'fit' | 'scale'>('fit');
-  const [scale, setScale] = useState<number>(1);
+  const [viewport, setViewport] = useState<ViewportState>(() =>
+    computeFitViewport(graph.width, graph.height, 860, 540, 24)
+  );
+  const [isFitMode, setIsFitMode] = useState<boolean>(true);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
   const [copiedMermaid, setCopiedMermaid] = useState(false);
   const [filters, setFilters] = useState<LayerFilters>({
     workspaces: true,
@@ -117,6 +146,167 @@ export const ArchitectureMapView: React.FC<ArchitectureMapViewProps> = ({
     landmarks: true,
     tech: true,
   });
+
+  const getContainerSize = useCallback(() => {
+    const el = viewportRef.current;
+    if (!el) {
+      return { width: 860, height: 540 };
+    }
+    const rect = el.getBoundingClientRect();
+    return {
+      width: rect.width > 0 ? rect.width : 860,
+      height: rect.height > 0 ? rect.height : 540,
+    };
+  }, []);
+
+  const applyFitViewport = useCallback(() => {
+    const { width, height } = getContainerSize();
+    setIsFitMode(true);
+    setViewport(computeFitViewport(graph.width, graph.height, width, height, 24));
+  }, [getContainerSize, graph.width, graph.height]);
+
+  // Fit on initial mount and whenever the repository / graph dimensions change.
+  useLayoutEffect(() => {
+    setSelectedNodeId('node_repo_root');
+    applyFitViewport();
+  }, [applyFitViewport]);
+
+  // Keep fitted diagrams centered smoothly across window/container resizes until manual pan/zoom.
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+
+    const observer = new ResizeObserver(() => {
+      if (!isFitMode) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setViewport(computeFitViewport(graph.width, graph.height, rect.width, rect.height, 24));
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isFitMode, graph.width, graph.height]);
+
+  // Cursor-anchored wheel & trackpad pinch zoom (`passive: false` stops page scroll only inside canvas).
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const pointerX = e.clientX - rect.left;
+      const pointerY = e.clientY - rect.top;
+
+      const lineMultiplier = e.deltaMode === 1 ? 24 : 1;
+      const delta = -e.deltaY * lineMultiplier;
+      const clampedDelta = Math.max(-180, Math.min(180, delta));
+      const sensitivity = e.ctrlKey ? 0.01 : 0.0018;
+      const factor = Math.exp(clampedDelta * sensitivity);
+
+      setIsFitMode(false);
+      setViewport((prev) => zoomAtPoint(prev, prev.scale * factor, pointerX, pointerY));
+    };
+
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', handleWheel);
+    };
+  }, []);
+
+  const handleZoomStep = useCallback(
+    (delta: number) => {
+      const { width, height } = getContainerSize();
+      const cx = width / 2;
+      const cy = height / 2;
+      setIsFitMode(false);
+      setViewport((prev) => zoomAtPoint(prev, Number((prev.scale + delta).toFixed(2)), cx, cy));
+    },
+    [getContainerSize]
+  );
+
+  const handleResetZoom100 = useCallback(() => {
+    const { width, height } = getContainerSize();
+    setIsFitMode(false);
+    setViewport({
+      scale: 1,
+      tx: (width - graph.width) / 2,
+      ty: Math.max(20, (height - graph.height) / 2),
+    });
+  }, [getContainerSize, graph.width, graph.height]);
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      suppressNextClickRef.current = false;
+      dragRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        originTx: viewport.tx,
+        originTy: viewport.ty,
+        hasDragged: false,
+      };
+    },
+    [viewport.tx, viewport.ty]
+  );
+
+  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+
+    if (!drag.hasDragged && !isDragGesture(drag.startX, drag.startY, e.clientX, e.clientY)) {
+      return;
+    }
+
+    if (!drag.hasDragged) {
+      drag.hasDragged = true;
+      setIsDragging(true);
+      setIsFitMode(false);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failures on synthetic/unsupported environments
+      }
+    }
+
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    setViewport((prev) => ({
+      ...prev,
+      tx: drag.originTx + dx,
+      ty: drag.originTy + dy,
+    }));
+  }, []);
+
+  const handlePointerEnd = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+
+    if (drag.hasDragged) {
+      suppressNextClickRef.current = true;
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 0);
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore release failures
+      }
+    }
+
+    dragRef.current = null;
+    setIsDragging(false);
+  }, []);
+
+  const handleClickCapture = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      e.stopPropagation();
+    }
+  }, []);
 
   const visibleNodes = useMemo(() => {
     return graph.nodes.filter((n) => {
@@ -236,11 +426,9 @@ export const ArchitectureMapView: React.FC<ArchitectureMapViewProps> = ({
               <div className="inline-flex items-center rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
                 <button
                   type="button"
-                  onClick={() => {
-                    setZoomMode('scale');
-                    setScale((s) => Math.max(0.6, Number((s - 0.2).toFixed(1))));
-                  }}
-                  className="p-1.5 text-slate-400 hover:text-white rounded transition cursor-pointer"
+                  onClick={() => handleZoomStep(-0.2)}
+                  disabled={viewport.scale <= MIN_SCALE + 0.001}
+                  className="p-1.5 text-slate-400 hover:text-white rounded transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   title="Zoom out"
                   aria-label="Zoom out"
                 >
@@ -248,26 +436,21 @@ export const ArchitectureMapView: React.FC<ArchitectureMapViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setZoomMode('scale');
-                    setScale(1);
-                  }}
+                  onClick={handleResetZoom100}
                   className={`px-2 py-1 rounded font-mono text-[11px] transition cursor-pointer ${
-                    zoomMode === 'scale' && scale === 1
+                    !isFitMode && Math.abs(viewport.scale - 1) < 0.01
                       ? 'bg-slate-800 text-white'
                       : 'text-slate-400 hover:text-white'
                   }`}
                   title="Reset zoom to 100%"
                 >
-                  {zoomMode === 'fit' ? '100%' : `${Math.round(scale * 100)}%`}
+                  {`${Math.round(viewport.scale * 100)}%`}
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setZoomMode('scale');
-                    setScale((s) => Math.min(1.6, Number((s + 0.2).toFixed(1))));
-                  }}
-                  className="p-1.5 text-slate-400 hover:text-white rounded transition cursor-pointer"
+                  onClick={() => handleZoomStep(0.2)}
+                  disabled={viewport.scale >= MAX_SCALE - 0.001}
+                  className="p-1.5 text-slate-400 hover:text-white rounded transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   title="Zoom in"
                   aria-label="Zoom in"
                 >
@@ -275,9 +458,9 @@ export const ArchitectureMapView: React.FC<ArchitectureMapViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setZoomMode('fit')}
+                  onClick={applyFitViewport}
                   className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition cursor-pointer ${
-                    zoomMode === 'fit'
+                    isFitMode
                       ? 'bg-cyan-950/70 text-cyan-300 border border-cyan-500/30'
                       : 'text-slate-400 hover:text-white'
                   }`}
@@ -394,24 +577,30 @@ export const ArchitectureMapView: React.FC<ArchitectureMapViewProps> = ({
       <div className="flex flex-col lg:flex-row gap-4 items-stretch">
         {/* Interactive Blueprint SVG Canvas */}
         <Card variant="default" className="flex-1 min-w-0 overflow-hidden bg-slate-950/90">
-          <div className="w-full overflow-auto p-3 sm:p-4 max-h-[580px]">
+          <div
+            ref={viewportRef}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerEnd}
+            onPointerCancel={handlePointerEnd}
+            onClickCapture={handleClickCapture}
+            className={`relative w-full h-[500px] sm:h-[540px] lg:h-[580px] overflow-hidden select-none touch-none bg-[#020617] ${
+              isDragging ? 'cursor-grabbing' : 'cursor-grab'
+            }`}
+          >
             <svg
-              viewBox={`0 0 ${graph.width} ${graph.height}`}
-              style={
-                zoomMode === 'fit'
-                  ? undefined
-                  : { width: `${Math.round(graph.width * scale)}px`, height: 'auto' }
-              }
-              className={
-                zoomMode === 'fit'
-                  ? 'w-full h-auto max-h-[520px] mx-auto block select-none'
-                  : 'block mx-auto select-none'
-              }
+              className="w-full h-full block"
               role="img"
               aria-label={`Interactive architecture map for ${graph.repoFullName}`}
             >
               <defs>
-                <pattern id="arch-map-grid" width="28" height="28" patternUnits="userSpaceOnUse">
+                <pattern
+                  id="arch-map-grid"
+                  width="28"
+                  height="28"
+                  patternUnits="userSpaceOnUse"
+                  patternTransform={`translate(${viewport.tx} ${viewport.ty}) scale(${viewport.scale})`}
+                >
                   <path
                     d="M 28 0 L 0 0 0 28"
                     fill="none"
@@ -444,13 +633,20 @@ export const ArchitectureMapView: React.FC<ArchitectureMapViewProps> = ({
                 </marker>
               </defs>
 
-              <rect width={graph.width} height={graph.height} rx="12" fill="#020617" />
-              <rect
-                width={graph.width}
-                height={graph.height}
-                rx="12"
-                fill="url(#arch-map-grid)"
-              />
+              <rect width="100%" height="100%" fill="#020617" />
+              <rect width="100%" height="100%" fill="url(#arch-map-grid)" />
+
+              <g transform={`translate(${viewport.tx}, ${viewport.ty}) scale(${viewport.scale})`}>
+                <rect
+                  width={graph.width}
+                  height={graph.height}
+                  rx="12"
+                  fill="#020617"
+                  fillOpacity="0.45"
+                  stroke="#1e293b"
+                  strokeOpacity="0.7"
+                  strokeWidth="1"
+                />
 
               {/* Edges */}
               {visibleEdges.map((edge) => {
@@ -559,7 +755,12 @@ export const ArchitectureMapView: React.FC<ArchitectureMapViewProps> = ({
                   </g>
                 );
               })}
+              </g>
             </svg>
+
+            <div className="pointer-events-none absolute bottom-2.5 right-3 px-2.5 py-1 rounded-md bg-slate-950/85 border border-slate-800/80 text-[10px] font-mono text-slate-400 backdrop-blur-sm">
+              Drag to pan • Scroll or pinch to zoom
+            </div>
           </div>
         </Card>
 

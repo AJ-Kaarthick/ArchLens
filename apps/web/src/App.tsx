@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  ARCHLENS_VERSION,
   type AnalysisResult,
   type LandmarkContent,
   type LandmarkSelection,
@@ -486,7 +485,7 @@ export function App() {
                   ArchLens
                 </span>
                 <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700/60">
-                  v{ARCHLENS_VERSION}
+                  v1.1.0
                 </span>
               </div>
             </button>

@@ -95,7 +95,30 @@ ArchLens follows a staged, milestone-driven development roadmap. Each phase deli
 - **PR #5 (Multi-Repo Deterministic Analyzer Hardening):** Deduplicated workspace globs, filtered barrel/config noise from primary entrypoints, and hardened Python, Go, and Rust ecosystem guidance across diverse repositories.
 - **PR #6 (Gemini Model Lifecycle & Fallback Chain Hardening):** Replaced retiring `gemini-3.7-flash` default fallback with `gemini-3.6-flash`, left `GEMINI_TERTIARY_MODEL` optional/blank by default, enabled single-key fallback model reuse, added `'OFF'`/`'NONE'`/blank `thinkingConfig` opt-out, classified `404` as `model_not_found` (skipping dead-model retries and tripping Gemini's `CircuitBreaker`), and enforced `AI_DISABLED=true` / `'none'` across factories and `/api/capabilities`.
 
-## Deferred / Future Work (Phase 8+) — Planned
+## v1.1.0 — Shipped
+
+- **Deterministic Architecture Map (`?tab=map`):** Layered Precision Blueprint graph (`buildArchitectureGraph`) built strictly from verified Phase 2 analysis facts (`workspaces`, `primaryEntrypoints`, `keyLandmarks`, `techStack`), with layer visibility toggles and a node inspector.
+- **Interactive Grab-to-Pan & Cursor-Anchored Zoom:** Smooth native pointer-event canvas panning (`cursor-grab` / `cursor-grabbing` with drag-vs-click threshold protection) and wheel/pinch zooming anchored to the cursor (`mapViewport.ts`), alongside `-`, `100%`, `+`, and `Fit` toolbar controls.
+- **One-Click Architecture Exports:** Deterministic Mermaid `flowchart TD` copy/download (`.mmd`) and standalone dark-blueprint `.svg` export (`serializeGraphToMermaid`, `serializeGraphToSvg`).
+- **Unified In-App Code Peek Citations:** Line-range citation parsing (`citationSelection.ts`) and consistent in-app `FileCode2` Code Peek affordances across *Start Here*, AI Insights, Semantic Search, and Architecture Map.
+- **Commit-Pinned HTTP Caching:** Strict `Cache-Control: public, max-age=3600, immutable` on `GET /api/repositories/:owner/:repo/landmark-content` when explicitly pinned to a 40-character commit SHA (`no-cache` for omitted, branch, or short refs).
+
+## Upcoming Milestones — Planned
+
+### v1.2 — Planned
+- ArchLens MCP Server (`packages/mcp`) exposing deterministic analysis, architecture map, and Code Peek tools to AI coding agents
+- One-click `ARCHITECTURE.md` onboarding brief export synthesized deterministically from verified landmarks and reading order
+
+### v1.3 — Planned
+- Modular per-ecosystem analyzer plugins (`node`, `python`, `go`, `rust`)
+- Static import graph extraction and architectural hub/hotspot detection
+
+### v2.0 — Planned
+- Session-scoped private repository PAT support
+- Commit-to-commit architecture diffing
+- Persistent background job state for long-running analysis and semantic indexing
+
+## Deferred / Ecosystem Clients — Future
 
 - Asynchronous distributed task queues (Redis/BullMQ) and multi-instance rate limiting/WAF when deployment scale justifies them
 - VS Code extension leveraging the client-agnostic API
