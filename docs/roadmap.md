@@ -103,11 +103,13 @@ ArchLens follows a staged, milestone-driven development roadmap. Each phase deli
 - **Unified In-App Code Peek Citations:** Line-range citation parsing (`citationSelection.ts`) and consistent in-app `FileCode2` Code Peek affordances across *Start Here*, AI Insights, Semantic Search, and Architecture Map.
 - **Commit-Pinned HTTP Caching:** Strict `Cache-Control: public, max-age=3600, immutable` on `GET /api/repositories/:owner/:repo/landmark-content` when explicitly pinned to a 40-character commit SHA (`no-cache` for omitted, branch, or short refs).
 
-## Upcoming Milestones — Planned
+## v1.2.0 — Shipped
 
-### v1.2 — Planned
-- ArchLens MCP Server (`packages/mcp`) exposing deterministic analysis, architecture map, and Code Peek tools to AI coding agents
-- One-click `ARCHITECTURE.md` onboarding brief export synthesized deterministically from verified landmarks and reading order
+- **Shared Architecture Graph & `ARCHITECTURE.md` Onboarding Brief Engine (`@archlens/shared`):** Consolidated `buildArchitectureGraph` and `serializeGraphToMermaid` in `@archlens/shared` alongside `buildOnboardingBrief(analysis)` for deterministic, evidence-linked `ARCHITECTURE.md` synthesis with embedded Mermaid diagrams.
+- **One-Click `ARCHITECTURE.md` Web Export:** Added Copy and Download `ARCHITECTURE.md` actions to `RepoHeader` and bumped UI version badges to `v1.2.0`.
+- **Local Stdio MCP Server (`packages/mcp`, `@archlens/mcp`):** Built an HTTP-backed Model Context Protocol stdio server (`ARCHLENS_API_URL`, default `http://localhost:3000`) registering 8 tools (`analyze_repository`, `get_latest_analysis`, `get_architecture_map`, `generate_onboarding_brief`, `peek_code`, `search_repository`, `list_recent_repositories`, `get_capabilities`) with pure JSON-RPC stdout (`console.error`-only diagnostics) and automatic `commitSha` resolution on `peek_code`.
+
+## Upcoming Milestones — Planned
 
 ### v1.3 — Planned
 - Modular per-ecosystem analyzer plugins (`node`, `python`, `go`, `rust`)

@@ -10,6 +10,7 @@ import {
   Copy,
   Check,
   BookOpen,
+  Download,
   RotateCcw,
 } from 'lucide-react';
 import { Button } from './ui/Button.tsx';
@@ -19,6 +20,8 @@ interface RepoHeaderProps {
   analyzedAt: string;
   hasReadme?: boolean;
   onViewReadme?: () => void;
+  onCopyOnboardingBrief?: () => Promise<boolean> | boolean | void;
+  onDownloadOnboardingBrief?: () => void;
   onNewAnalysis?: () => void;
 }
 
@@ -27,15 +30,31 @@ export const RepoHeader: React.FC<RepoHeaderProps> = ({
   analyzedAt,
   hasReadme = false,
   onViewReadme,
+  onCopyOnboardingBrief,
+  onDownloadOnboardingBrief,
   onNewAnalysis,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [copiedBrief, setCopiedBrief] = useState(false);
 
   const handleCopyUrl = async () => {
     try {
       await navigator.clipboard.writeText(repository.url);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard fallback
+    }
+  };
+
+  const handleCopyBrief = async () => {
+    if (!onCopyOnboardingBrief) return;
+    try {
+      const ok = await onCopyOnboardingBrief();
+      if (ok !== false) {
+        setCopiedBrief(true);
+        setTimeout(() => setCopiedBrief(false), 2000);
+      }
     } catch {
       // Clipboard fallback
     }
@@ -98,7 +117,37 @@ export const RepoHeader: React.FC<RepoHeaderProps> = ({
         </div>
 
         {/* Right Column: Quick Actions */}
-        <div className="flex items-center gap-2 self-start shrink-0">
+        <div className="flex flex-wrap items-center gap-2 self-start shrink-0">
+          {onCopyOnboardingBrief && (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={
+                copiedBrief ? (
+                  <Check size={13} className="text-emerald-400" />
+                ) : (
+                  <Copy size={13} className="text-cyan-400" />
+                )
+              }
+              onClick={handleCopyBrief}
+              title="Copy deterministic ARCHITECTURE.md onboarding brief"
+            >
+              {copiedBrief ? 'Copied' : 'Copy ARCHITECTURE.md'}
+            </Button>
+          )}
+
+          {onDownloadOnboardingBrief && (
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<Download size={13} className="text-cyan-400" />}
+              onClick={onDownloadOnboardingBrief}
+              title="Download deterministic ARCHITECTURE.md onboarding brief"
+            >
+              ARCHITECTURE.md
+            </Button>
+          )}
+
           {hasReadme && onViewReadme && (
             <Button
               variant="secondary"
