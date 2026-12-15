@@ -66,12 +66,12 @@ describe('RepositoryService - Analysis Identity and Deduplication', () => {
 
     const service = new RepositoryService(mockGh);
 
-    // Call 1: Cold analysis creates row
+    // Call 1: Cold analysis creates row (fetches package.json manifest + src/index.ts entrypoint source)
     const res1 = await service.analyze(testOwner, testRepo);
     expect(res1.commitSha).toBe(commitSha);
     expect(getHeadCommitSpy).toHaveBeenCalledTimes(1);
     expect(getGitTreeSpy).toHaveBeenCalledTimes(1);
-    expect(getFileContentSpy).toHaveBeenCalledTimes(1);
+    expect(getFileContentSpy).toHaveBeenCalledTimes(2);
 
     const [repoRow] = await db
       .select()

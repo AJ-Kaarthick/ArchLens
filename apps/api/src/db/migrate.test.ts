@@ -65,6 +65,7 @@ describe('Database Migration Runner', () => {
         expect(tableNames).toContain('ai_explanations');
         expect(tableNames).toContain('code_chunks');
         expect(tableNames).toContain('repository_executions');
+        expect(tableNames).toContain('background_jobs');
 
         const indexes = await testClient`
           SELECT indexname
@@ -80,7 +81,7 @@ describe('Database Migration Runner', () => {
         const migrationRecords = await testClient`
           SELECT id, hash FROM drizzle.__drizzle_migrations;
         `;
-        expect(migrationRecords).toHaveLength(3);
+        expect(migrationRecords).toHaveLength(4);
 
         // Verify pgvector extension exists
         const extensions = await testClient`
