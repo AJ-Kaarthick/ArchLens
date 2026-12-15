@@ -77,6 +77,7 @@ export const RepositoryMetadataSchema = z.object({
   stars: z.number().int().nonnegative(),
   forks: z.number().int().nonnegative(),
   primaryLanguage: z.string().nullable(),
+  isPrivate: z.boolean().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -308,6 +309,7 @@ export type RecentRepository = z.infer<typeof RecentRepositorySchema>;
 export const AnalysisSnapshotSummarySchema = z.object({
   id: z.number().int().positive(),
   commitSha: z.string(),
+  refLabel: z.string().nullable().optional(),
   analyzedAt: z.string(),
   totalFiles: z.number().int().nonnegative(),
   totalBytes: z.number().int().nonnegative(),
@@ -359,10 +361,12 @@ export const ArchitectureDiffSchema = z.object({
   }),
   base: z.object({
     commitSha: z.string(),
+    refLabel: z.string().nullable().optional(),
     analyzedAt: z.string(),
   }),
   head: z.object({
     commitSha: z.string(),
+    refLabel: z.string().nullable().optional(),
     analyzedAt: z.string(),
   }),
   isSameCommit: z.boolean(),

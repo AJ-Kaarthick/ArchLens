@@ -609,4 +609,87 @@ describe('Repository Fastify Routes', () => {
     expect(notFoundRes.statusCode).toBe(404);
     expect(JSON.parse(notFoundRes.body).error).toBe('NotFound');
   });
+
+  it('forwards X-GitHub-Token header, rejects malformed tokens, sets private no-store cache headers, and enforces 403 on unauthenticated private reads', async () => {
+    const commitSha = 'f'.repeat(40);
+    const mockService = {
+      analyze: vi.fn().mockResolvedValue(mockAnalysis),
+      getLatestAnalysis: vi
+        .fn()
+        .mockResolvedValueOnce(mockAnalysis)
+        .mockRejectedValueOnce(new GitHubPrivateRepositoryError('acme', 'secret')),
+      getLandmarkContent: vi.fn().mockResolvedValue(mockLandmark),
+      isRepositoryPrivate: vi.fn().mockResolvedValue(true),
+      listSnapshots: vi.fn().mockRejectedValue(new GitHubPrivateRepositoryError('acme', 'secret')),
+      diffSnapshots: vi.fn().mockRejectedValue(new GitHubPrivateRepositoryError('acme', 'secret')),
+    } as unknown as RepositoryService;
+
+    const app = buildApp({ logger: false, repositoryService: mockService });
+
+    const analyzeRes = await app.inject({
+      method: 'POST',
+      url: '/api/analyze',
+      headers: { 'x-github-token': '  github_pat_validtoken12345  ' },
+      payload: { url: 'https://github.com/acme/secret', ref: 'v2.0.0' },
+    });
+    expect(analyzeRes.statusCode).toBe(200);
+    expect(mockService.analyze).toHaveBeenCalledWith('acme', 'secret', {
+      ref: 'v2.0.0',
+      githubToken: 'github_pat_validtoken12345',
+    });
+
+    // Malformed control characters in header are ignored
+    const malformedAnalyze = await app.inject({
+      method: 'POST',
+      url: '/api/analyze',
+      headers: { 'x-github-token': 'bad\ntoken' },
+      payload: { url: 'https://github.com/acme/public' },
+    });
+    expect(malformedAnalyze.statusCode).toBe(200);
+    expect(mockService.analyze).toHaveBeenLastCalledWith('acme', 'public');
+
+    // Cache-Control: private, no-store when X-GitHub-Token is sent (even on 40-char commit SHA)
+    const tokenPeekRes = await app.inject({
+      method: 'GET',
+      url: `/api/repositories/acme/secret/landmark-content?path=package.json&ref=${commitSha}`,
+      headers: { 'x-github-token': 'github_pat_validtoken12345' },
+    });
+    expect(tokenPeekRes.statusCode).toBe(200);
+    expect(tokenPeekRes.headers['cache-control']).toBe('private, no-store');
+
+    // Cache-Control: private, no-store when repository is private in DB
+    const privateDbPeekRes = await app.inject({
+      method: 'GET',
+      url: `/api/repositories/acme/secret/landmark-content?path=package.json&ref=${commitSha}`,
+    });
+    expect(privateDbPeekRes.statusCode).toBe(200);
+    expect(privateDbPeekRes.headers['cache-control']).toBe('private, no-store');
+
+    // Authenticated latest succeeds, unauthenticated private latest/snapshots/diff fail with 403
+    const okLatest = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/acme/secret/latest',
+      headers: { 'x-github-token': 'github_pat_validtoken12345' },
+    });
+    expect(okLatest.statusCode).toBe(200);
+
+    const unauthLatest = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/acme/secret/latest',
+    });
+    expect(unauthLatest.statusCode).toBe(403);
+    expect(JSON.parse(unauthLatest.body).error).toBe('PrivateRepositoryNotSupported');
+
+    const unauthSnaps = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/acme/secret/snapshots',
+    });
+    expect(unauthSnaps.statusCode).toBe(403);
+
+    const unauthDiff = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/acme/secret/diff?base=aaaaaaa&head=bbbbbbb',
+    });
+    expect(unauthDiff.statusCode).toBe(403);
+  });
 });

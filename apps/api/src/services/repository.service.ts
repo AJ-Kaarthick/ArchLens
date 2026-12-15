@@ -5,12 +5,18 @@ import {
   type AnalysisSnapshotSummary,
   type ArchitectureDiff,
   type LandmarkContent,
-  type RepositoryMetadata,
   type RecentRepository,
 } from '@archlens/shared';
 import { db } from '../db/index.js';
 import { repositories, analyses } from '../db/schema.js';
-import { githubService, GitHubRateLimitError, GitHubService } from './github.service.js';
+import {
+  githubService,
+  GitHubApiError,
+  GitHubNotFoundError,
+  GitHubPrivateRepositoryError,
+  GitHubRateLimitError,
+  GitHubService,
+} from './github.service.js';
 import {
   analyzeRepositoryData,
   detectArchitecture,
@@ -39,11 +45,35 @@ export class SnapshotNotFoundError extends Error {
 }
 
 const COMMIT_SHA_OR_PREFIX_REGEX = /^[0-9a-f]{7,40}$/i;
+const FULL_COMMIT_SHA_REGEX = /^[0-9a-f]{40}$/i;
+
+export function computeRefLabel(
+  requestedRef?: string,
+  defaultBranch?: string,
+  commitSha?: string
+): string | null {
+  const cleanRef = requestedRef?.trim();
+  if (cleanRef && cleanRef !== 'HEAD') {
+    if (
+      FULL_COMMIT_SHA_REGEX.test(cleanRef) ||
+      (commitSha && cleanRef.toLowerCase() === commitSha.toLowerCase())
+    ) {
+      return null;
+    }
+    return cleanRef.slice(0, 48);
+  }
+  const cleanDefault = defaultBranch?.trim();
+  if (cleanDefault) {
+    return cleanDefault.slice(0, 48);
+  }
+  return null;
+}
 
 export interface GetLandmarkContentOptions {
   mode?: LandmarkMode;
   startLine?: number;
   maxLines?: number;
+  githubToken?: string;
 }
 
 export class RepositoryService {
@@ -65,6 +95,7 @@ export class RepositoryService {
       stars: number;
       forks: number;
       primaryLanguage: string | null;
+      isPrivate?: boolean;
       createdAt: Date;
       updatedAt: Date;
     },
@@ -88,6 +119,7 @@ export class RepositoryService {
         stars: repoRow.stars,
         forks: repoRow.forks,
         primaryLanguage: repoRow.primaryLanguage,
+        ...(repoRow.isPrivate !== undefined ? { isPrivate: Boolean(repoRow.isPrivate) } : {}),
         createdAt: repoRow.createdAt.toISOString(),
         updatedAt: repoRow.updatedAt.toISOString(),
       },
@@ -117,10 +149,46 @@ export class RepositoryService {
     return repoRow ?? null;
   }
 
+  /**
+   * Verifies that a caller is permitted to read a repository's cached records.
+   * For private repositories, requires a caller-supplied PAT verified live against GitHub.
+   */
+  async assertRepositoryAccess(
+    repoRow: { owner: string; name: string; isPrivate: boolean },
+    githubToken?: string
+  ): Promise<void> {
+    if (!repoRow.isPrivate) {
+      return;
+    }
+
+    const token = githubToken?.trim();
+    if (!token) {
+      throw new GitHubPrivateRepositoryError(repoRow.owner, repoRow.name);
+    }
+
+    try {
+      await this.gh.getRepositoryMetadata(repoRow.owner, repoRow.name, { token });
+    } catch (err: unknown) {
+      if (
+        err instanceof GitHubPrivateRepositoryError ||
+        err instanceof GitHubNotFoundError ||
+        (err instanceof GitHubApiError && (err.status === 401 || err.status === 403 || err.status === 404))
+      ) {
+        throw new GitHubPrivateRepositoryError(repoRow.owner, repoRow.name);
+      }
+      throw err;
+    }
+  }
+
+  async isRepositoryPrivate(owner: string, repo: string): Promise<boolean> {
+    const repoRow = await this.findRepositoryRow(owner, repo);
+    return Boolean(repoRow?.isPrivate);
+  }
+
   async analyze(
     owner: string,
     repo: string,
-    options?: { signal?: AbortSignal; ref?: string }
+    options?: { signal?: AbortSignal; ref?: string; githubToken?: string }
   ): Promise<AnalysisResult> {
     const cleanOwner = owner.trim();
     const cleanRepo = repo.trim().replace(/\.git$/, '');
@@ -128,12 +196,14 @@ export class RepositoryService {
       options?.ref !== undefined && options.ref.trim().length > 0
         ? validateGitRef(options.ref)
         : 'HEAD';
+    const githubToken = options?.githubToken?.trim() || undefined;
     const timings: Record<string, number> = {};
     const t0 = Date.now();
 
     // 1. Resolve target ref / HEAD commit SHA (lightweight request)
     const headCommit = await this.gh.getHeadCommit(cleanOwner, cleanRepo, targetRef, {
       signal: options?.signal,
+      token: githubToken,
     });
     const currentCommitSha = headCommit.commitSha;
     timings.resolveSha = Date.now() - t0;
@@ -142,6 +212,8 @@ export class RepositoryService {
     const existingRepo = await this.findRepositoryRow(cleanOwner, cleanRepo);
 
     if (existingRepo) {
+      await this.assertRepositoryAccess(existingRepo, githubToken);
+
       // 2a. Check for existing analysis by repository_id + commit_sha
       const [existingAnalysis] = await db
         .select()
@@ -210,7 +282,9 @@ export class RepositoryService {
       headCommit.treeSha,
       timings,
       t0,
-      options?.signal
+      options?.signal,
+      targetRef,
+      githubToken
     );
 
     this.inFlightAnalyses.set(flightKey, coldPromise);
@@ -228,12 +302,18 @@ export class RepositoryService {
     headTreeSha: string | undefined,
     timings: Record<string, number>,
     t0: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    requestedRef?: string,
+    githubToken?: string
   ): Promise<AnalysisResult> {
     // 1. Fetch metadata
     const tMeta = Date.now();
-    const repoMetadata = await this.gh.getRepositoryMetadata(cleanOwner, cleanRepo, { signal });
+    const repoMetadata = await this.gh.getRepositoryMetadata(cleanOwner, cleanRepo, {
+      signal,
+      token: githubToken,
+    });
     timings.metadata = Date.now() - tMeta;
+    const isPrivateRepo = Boolean(repoMetadata.isPrivate);
 
     // 2. Upsert repository in PostgreSQL
     const tDbRepo = Date.now();
@@ -248,6 +328,7 @@ export class RepositoryService {
         stars: repoMetadata.stars,
         forks: repoMetadata.forks,
         primaryLanguage: repoMetadata.primaryLanguage,
+        isPrivate: isPrivateRepo,
         createdAt: new Date(repoMetadata.createdAt),
         updatedAt: new Date(repoMetadata.updatedAt),
       })
@@ -260,6 +341,7 @@ export class RepositoryService {
           stars: repoMetadata.stars,
           forks: repoMetadata.forks,
           primaryLanguage: repoMetadata.primaryLanguage,
+          isPrivate: isPrivateRepo,
           updatedAt: new Date(repoMetadata.updatedAt),
         },
       })
@@ -268,7 +350,10 @@ export class RepositoryService {
     // 3. Fetch full recursive tree from GitHub
     const tTree = Date.now();
     const treeRef = headTreeSha || currentCommitSha || repoMetadata.defaultBranch;
-    const treeResult = await this.gh.getGitTree(cleanOwner, cleanRepo, treeRef);
+    const treeResult = await this.gh.getGitTree(cleanOwner, cleanRepo, treeRef, {
+      signal,
+      token: githubToken,
+    });
     timings.tree = Date.now() - tTree;
 
     // 4. Fetch bounded manifests (workspace-aware, capped at 25 manifests) with bounded concurrency (4 parallel workers)
@@ -282,7 +367,8 @@ export class RepositoryService {
           cleanOwner,
           cleanRepo,
           manifestPath,
-          currentCommitSha
+          currentCommitSha,
+          { signal, token: githubToken }
         );
         if (!file.isTruncated) {
           manifestContents[manifestPath] = file.content;
@@ -319,7 +405,8 @@ export class RepositoryService {
             cleanOwner,
             cleanRepo,
             sourcePath,
-            currentCommitSha
+            currentCommitSha,
+            { signal, token: githubToken }
           );
           if (!file.isTruncated) {
             sourceContents[sourcePath] = file.content;
@@ -355,12 +442,14 @@ export class RepositoryService {
     timings.analyze = Date.now() - tAnalyze;
 
     // 6. Store analysis record in PostgreSQL
+    const refLabel = computeRefLabel(requestedRef, repoMetadata.defaultBranch, currentCommitSha);
     const tDb = Date.now();
     await db
       .insert(analyses)
       .values({
         repositoryId: repoRow.id,
         commitSha: currentCommitSha,
+        refLabel,
         techStack: analysis.techStack,
         architecture: analysis.architecture,
         metrics: analysis.metrics,
@@ -370,6 +459,7 @@ export class RepositoryService {
       .onConflictDoUpdate({
         target: [analyses.repositoryId, analyses.commitSha],
         set: {
+          ...(refLabel !== null ? { refLabel } : {}),
           techStack: analysis.techStack,
           architecture: analysis.architecture,
           metrics: analysis.metrics,
@@ -391,25 +481,23 @@ export class RepositoryService {
 
   async getLatestAnalysisWithRecord(
     owner: string,
-    repo: string
-  ): Promise<{ analysis: AnalysisResult; analysisId: number; repositoryId: number } | null> {
+    repo: string,
+    options?: { githubToken?: string }
+  ): Promise<{
+    analysis: AnalysisResult;
+    analysisId: number;
+    repositoryId: number;
+    isPrivate?: boolean;
+  } | null> {
     const cleanOwner = owner.trim();
     const cleanRepo = repo.trim().replace(/\.git$/, '');
 
-    const [repoRow] = await db
-      .select()
-      .from(repositories)
-      .where(
-        and(
-          drizzleSql`lower(${repositories.owner}) = lower(${cleanOwner})`,
-          drizzleSql`lower(${repositories.name}) = lower(${cleanRepo})`
-        )
-      )
-      .limit(1);
-
+    const repoRow = await this.findRepositoryRow(cleanOwner, cleanRepo);
     if (!repoRow) {
       return null;
     }
+
+    await this.assertRepositoryAccess(repoRow, options?.githubToken);
 
     const [analysisRow] = await db
       .select()
@@ -422,39 +510,22 @@ export class RepositoryService {
       return null;
     }
 
-    const repository: RepositoryMetadata = {
-      id: String(repoRow.id),
-      owner: repoRow.owner,
-      name: repoRow.name,
-      url: repoRow.url,
-      defaultBranch: repoRow.defaultBranch,
-      description: repoRow.description,
-      stars: repoRow.stars,
-      forks: repoRow.forks,
-      primaryLanguage: repoRow.primaryLanguage,
-      createdAt: repoRow.createdAt.toISOString(),
-      updatedAt: repoRow.updatedAt.toISOString(),
-    };
-
-    const analysis: AnalysisResult = {
-      repository,
-      commitSha: analysisRow.commitSha,
-      techStack: analysisRow.techStack,
-      architecture: analysisRow.architecture,
-      metrics: analysisRow.metrics,
-      tree: analysisRow.tree,
-      analyzedAt: analysisRow.analyzedAt.toISOString(),
-    };
+    const analysis = this.formatAnalysisResult(repoRow, analysisRow);
 
     return {
       analysis,
       analysisId: analysisRow.id,
       repositoryId: repoRow.id,
+      isPrivate: Boolean(repoRow.isPrivate),
     };
   }
 
-  async getLatestAnalysis(owner: string, repo: string): Promise<AnalysisResult | null> {
-    const record = await this.getLatestAnalysisWithRecord(owner, repo);
+  async getLatestAnalysis(
+    owner: string,
+    repo: string,
+    options?: { githubToken?: string }
+  ): Promise<AnalysisResult | null> {
+    const record = await this.getLatestAnalysisWithRecord(owner, repo, options);
     return record ? record.analysis : null;
   }
 
@@ -472,17 +543,30 @@ export class RepositoryService {
     const mode: LandmarkMode = options?.mode ?? 'excerpt';
     const startLine = options?.startLine ?? 1;
     const maxLines = options?.maxLines ?? DEFAULT_EXCERPT_LINES;
+    const githubToken = options?.githubToken?.trim() || undefined;
 
-    // Ensure repository exists and is public (rejects unanalyzed private repos)
-    const record = await this.getLatestAnalysisWithRecord(cleanOwner, cleanRepo);
+    // Ensure repository exists and caller has access (rejects unauthenticated private repos)
+    const record = await this.getLatestAnalysisWithRecord(
+      cleanOwner,
+      cleanRepo,
+      githubToken ? { githubToken } : undefined
+    );
     if (!record) {
-      await this.gh.getRepositoryMetadata(cleanOwner, cleanRepo);
+      await this.gh.getRepositoryMetadata(
+        cleanOwner,
+        cleanRepo,
+        githubToken ? { token: githubToken } : undefined
+      );
     }
 
     // Pin to analyzed commitSha whenever ref is omitted on an analyzed repository
     const pinnedRef = validatedRef ?? record?.analysis.commitSha ?? undefined;
 
-    const raw = await this.gh.getFileContent(cleanOwner, cleanRepo, cleanPath, pinnedRef);
+    const raw = githubToken
+      ? await this.gh.getFileContent(cleanOwner, cleanRepo, cleanPath, pinnedRef, {
+          token: githubToken,
+        })
+      : await this.gh.getFileContent(cleanOwner, cleanRepo, cleanPath, pinnedRef);
     return sliceLandmarkContent(raw, {
       mode,
       startLine,
@@ -504,6 +588,7 @@ export class RepositoryService {
       })
       .from(analyses)
       .innerJoin(repositories, eq(analyses.repositoryId, repositories.id))
+      .where(eq(repositories.isPrivate, false))
       .orderBy(desc(analyses.analyzedAt))
       .limit(clampedLimit * 5);
 
@@ -531,7 +616,8 @@ export class RepositoryService {
   async listSnapshots(
     owner: string,
     repo: string,
-    limit = 20
+    limit = 20,
+    options?: { githubToken?: string }
   ): Promise<AnalysisSnapshotSummary[]> {
     const { owner: cleanOwner, repo: cleanRepo } = validateOwnerRepo(owner, repo);
     const clampedLimit = Math.max(1, Math.min(50, limit));
@@ -544,6 +630,8 @@ export class RepositoryService {
       );
     }
 
+    await this.assertRepositoryAccess(repoRow, options?.githubToken);
+
     const rows = await db
       .select()
       .from(analyses)
@@ -554,6 +642,7 @@ export class RepositoryService {
     return rows.map((row) => ({
       id: row.id,
       commitSha: row.commitSha as string,
+      refLabel: row.refLabel ?? null,
       analyzedAt: row.analyzedAt.toISOString(),
       totalFiles: row.metrics.totalFiles,
       totalBytes: row.metrics.totalBytes,
@@ -567,7 +656,7 @@ export class RepositoryService {
     repoRow: typeof repositories.$inferSelect,
     shaOrPrefix: string,
     label: 'base' | 'head'
-  ): Promise<AnalysisResult> {
+  ): Promise<{ analysis: AnalysisResult; refLabel: string | null }> {
     const trimmed = typeof shaOrPrefix === 'string' ? shaOrPrefix.trim() : '';
     if (!COMMIT_SHA_OR_PREFIX_REGEX.test(trimmed)) {
       throw new LandmarkValidationError(
@@ -605,14 +694,18 @@ export class RepositoryService {
       );
     }
 
-    return this.formatAnalysisResult(repoRow, matches[0]);
+    return {
+      analysis: this.formatAnalysisResult(repoRow, matches[0]),
+      refLabel: matches[0].refLabel ?? null,
+    };
   }
 
   async diffSnapshots(
     owner: string,
     repo: string,
     baseSha: string,
-    headSha: string
+    headSha: string,
+    options?: { githubToken?: string }
   ): Promise<ArchitectureDiff> {
     const { owner: cleanOwner, repo: cleanRepo } = validateOwnerRepo(owner, repo);
 
@@ -638,10 +731,17 @@ export class RepositoryService {
       );
     }
 
-    const baseAnalysis = await this.resolveSnapshotByShaOrPrefix(repoRow, baseSha, 'base');
-    const headAnalysis = await this.resolveSnapshotByShaOrPrefix(repoRow, headSha, 'head');
+    await this.assertRepositoryAccess(repoRow, options?.githubToken);
 
-    return diffAnalyses(baseAnalysis, headAnalysis);
+    const baseSnap = await this.resolveSnapshotByShaOrPrefix(repoRow, baseSha, 'base');
+    const headSnap = await this.resolveSnapshotByShaOrPrefix(repoRow, headSha, 'head');
+
+    const diff = diffAnalyses(baseSnap.analysis, headSnap.analysis);
+    return {
+      ...diff,
+      base: { ...diff.base, refLabel: baseSnap.refLabel },
+      head: { ...diff.head, refLabel: headSnap.refLabel },
+    };
   }
 }
 

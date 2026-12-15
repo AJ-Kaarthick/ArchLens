@@ -23,6 +23,7 @@ import { Button } from './ui/Button.tsx';
 import { Card, CardHeader, CardTitle, CardContent } from './ui/Card.tsx';
 import { Badge } from './ui/Badge.tsx';
 import { Select } from './ui/Select.tsx';
+import { apiFetch } from '../utils/apiClient.ts';
 
 interface ExecutionViewProps {
   repository: RepositoryMetadata;
@@ -53,7 +54,7 @@ export function ExecutionView({ repository }: ExecutionViewProps) {
       setExecutionError(null);
 
       try {
-        const res = await fetch(
+        const res = await apiFetch(
           `/api/repositories/${encodeURIComponent(repository.owner)}/${encodeURIComponent(
             repository.name
           )}/eligibility`
@@ -114,7 +115,7 @@ export function ExecutionView({ repository }: ExecutionViewProps) {
       .filter((s) => s.length > 0);
 
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/repositories/${encodeURIComponent(repository.owner)}/${encodeURIComponent(
           repository.name
         )}/execute`,

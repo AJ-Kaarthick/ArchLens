@@ -30,6 +30,7 @@ export interface ExplanationJob {
   target: string | null;
   promptVersion: number;
   analysisId?: number | null;
+  githubToken?: string;
   abortController: AbortController;
 }
 
@@ -168,7 +169,9 @@ export class ExplanationRunner {
           job.topic,
           job.target,
           job.promptVersion,
-          job.abortController.signal
+          job.abortController.signal,
+          undefined,
+          job.githubToken
         );
 
         const targetFilter = job.target

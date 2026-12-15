@@ -23,6 +23,7 @@ import type {
   RetrievalEngine,
 } from '@archlens/shared';
 import { Button } from './ui/Button.tsx';
+import { apiFetch } from '../utils/apiClient.ts';
 import { Card, CardHeader, CardTitle, CardContent } from './ui/Card.tsx';
 import { Badge } from './ui/Badge.tsx';
 import { Select } from './ui/Select.tsx';
@@ -71,7 +72,7 @@ export function SemanticSearchView({ repository, onSelectFile }: SemanticSearchV
         payload.category = selectedCategory;
       }
 
-      const res = await fetch(`/api/repositories/${repository.owner}/${repository.name}/search`, {
+      const res = await apiFetch(`/api/repositories/${repository.owner}/${repository.name}/search`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

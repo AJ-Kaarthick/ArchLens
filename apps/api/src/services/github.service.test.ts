@@ -331,5 +331,93 @@ describe('GitHubService (Offline / Mocked)', () => {
       expect(result.size).toBeGreaterThan(MAX_FILE_SIZE_BYTES);
       expect(result.content).toContain('exceeds display limit');
     });
+
+    it('rejects private repositories without a caller token even when server token is configured, and allows with caller token', async () => {
+      const privatePayload = {
+        id: 777,
+        name: 'secret-repo',
+        owner: { login: 'acme' },
+        html_url: 'https://github.com/acme/secret-repo',
+        default_branch: 'main',
+        description: 'Private codebase',
+        stargazers_count: 1,
+        forks_count: 0,
+        language: 'TypeScript',
+        private: true,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-02T00:00:00Z',
+      };
+
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify(privatePayload), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify(privatePayload), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        );
+
+      // Even with a server-level token, unauthenticated caller access must reject private repos
+      const service = new GitHubService({ token: 'server-env-token' });
+      await expect(service.getRepositoryMetadata('acme', 'secret-repo')).rejects.toThrow(
+        'private'
+      );
+
+      // With explicit caller token override, private repo metadata is returned with isPrivate: true
+      const meta = await service.getRepositoryMetadata('acme', 'secret-repo', {
+        token: 'caller-session-pat',
+      });
+      expect(meta.isPrivate).toBe(true);
+      const secondInit = fetchSpy.mock.calls[1][1];
+      expect((secondInit?.headers as Record<string, string>).Authorization).toBe(
+        'Bearer caller-session-pat'
+      );
+    });
+
+    it('attaches caller token on download_url fallback only for allowed GitHub hosts', async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              name: 'ok.txt',
+              path: 'ok.txt',
+              type: 'file',
+              size: 10,
+              download_url: 'https://raw.githubusercontent.com/acme/repo/main/ok.txt',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        )
+        .mockResolvedValueOnce(new Response('hello raw', { status: 200 }))
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              name: 'ext.txt',
+              path: 'ext.txt',
+              type: 'file',
+              size: 10,
+              download_url: 'https://evil.example.com/ext.txt',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        )
+        .mockResolvedValueOnce(new Response('external content', { status: 200 }));
+
+      const service = new GitHubService();
+      await service.getFileContent('acme', 'repo', 'ok.txt', 'main', { token: 'pat-123' });
+      const rawHeaders = fetchSpy.mock.calls[1][1]?.headers as Record<string, string>;
+      expect(rawHeaders.Authorization).toBe('Bearer pat-123');
+
+      await service.getFileContent('acme', 'repo', 'ext.txt', 'main', { token: 'pat-123' });
+      const extHeaders = fetchSpy.mock.calls[3][1]?.headers as Record<string, string>;
+      expect(extHeaders.Authorization).toBeUndefined();
+    });
   });
 });

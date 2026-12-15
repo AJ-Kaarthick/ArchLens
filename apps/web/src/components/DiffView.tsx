@@ -24,6 +24,7 @@ import {
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from './ui/Card.tsx';
 import { Badge } from './ui/Badge.tsx';
 import { Button } from './ui/Button.tsx';
+import { apiFetch } from '../utils/apiClient.ts';
 
 interface DiffViewProps {
   repository: RepositoryMetadata;
@@ -104,11 +105,11 @@ export const DiffView: React.FC<DiffViewProps> = ({
   const [loadingJobs, setLoadingJobs] = useState(false);
 
   const fetchSnapshots = useCallback(
-    async (preferredHeadSha?: string) => {
+    async (preferredBaseSha?: string) => {
       setLoadingSnapshots(true);
       setSnapshotsError(null);
       try {
-        const res = await fetch(
+        const res = await apiFetch(
           `/api/repositories/${encodeURIComponent(repository.owner)}/${encodeURIComponent(
             repository.name
           )}/snapshots?limit=20`
@@ -124,19 +125,26 @@ export const DiffView: React.FC<DiffViewProps> = ({
         setSnapshots(list);
 
         if (list.length >= 2) {
-          const nextHead = preferredHeadSha || currentCommitSha || list[0].commitSha;
-          const fallbackBase =
-            list.find((s) => s.commitSha !== nextHead)?.commitSha ?? list[1].commitSha;
-          setHeadSha((prev) =>
-            preferredHeadSha
-              ? preferredHeadSha
-              : prev && list.some((s) => s.commitSha === prev)
-              ? prev
-              : nextHead
-          );
-          setBaseSha((prev) =>
-            prev && list.some((s) => s.commitSha === prev) ? prev : fallbackBase
-          );
+          if (preferredBaseSha && list.some((s) => s.commitSha === preferredBaseSha)) {
+            const preferredHead =
+              currentCommitSha &&
+              currentCommitSha !== preferredBaseSha &&
+              list.some((s) => s.commitSha === currentCommitSha)
+                ? currentCommitSha
+                : list.find((s) => s.commitSha !== preferredBaseSha)?.commitSha ?? list[0].commitSha;
+            setBaseSha(preferredBaseSha);
+            setHeadSha(preferredHead);
+          } else {
+            const nextHead = currentCommitSha || list[0].commitSha;
+            const fallbackBase =
+              list.find((s) => s.commitSha !== nextHead)?.commitSha ?? list[1].commitSha;
+            setHeadSha((prev) =>
+              prev && list.some((s) => s.commitSha === prev) ? prev : nextHead
+            );
+            setBaseSha((prev) =>
+              prev && list.some((s) => s.commitSha === prev) ? prev : fallbackBase
+            );
+          }
         } else if (list.length === 1) {
           setHeadSha(list[0].commitSha);
           setBaseSha(list[0].commitSha);
@@ -161,7 +169,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
         repo: repository.name,
         limit: '10',
       });
-      const res = await fetch(`/api/jobs?${params.toString()}`);
+      const res = await apiFetch(`/api/jobs?${params.toString()}`);
       if (!res.ok) {
         return;
       }
@@ -195,7 +203,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
       setDiffError(null);
       try {
         const params = new URLSearchParams({ base: baseSha, head: headSha });
-        const res = await fetch(
+        const res = await apiFetch(
           `/api/repositories/${encodeURIComponent(repository.owner)}/${encodeURIComponent(
             repository.name
           )}/diff?${params.toString()}`
@@ -241,7 +249,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
     setAnalyzeRefMessage(null);
 
     try {
-      const res = await fetch('/api/analyze', {
+      const res = await apiFetch('/api/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -266,9 +274,6 @@ export const DiffView: React.FC<DiffViewProps> = ({
           : `Snapshot stored for ref '${targetRef}'.`
       );
       await fetchSnapshots(newSha ?? undefined);
-      if (newSha) {
-        setBaseSha(newSha);
-      }
     } catch {
       setAnalyzeRefError(`Network error while analyzing ref '${targetRef}'.`);
     } finally {
@@ -345,7 +350,9 @@ export const DiffView: React.FC<DiffViewProps> = ({
                 >
                   {snapshots.map((snap) => (
                     <option key={`base-${snap.id}`} value={snap.commitSha}>
-                      {shortSha(snap.commitSha)} • {snap.totalFiles} files • {formatDateTime(snap.analyzedAt)}
+                      {shortSha(snap.commitSha)}
+                      {snap.refLabel ? ` (${snap.refLabel})` : ''} • {snap.totalFiles} files •{' '}
+                      {formatDateTime(snap.analyzedAt)}
                     </option>
                   ))}
                 </select>
@@ -370,7 +377,9 @@ export const DiffView: React.FC<DiffViewProps> = ({
                 >
                   {snapshots.map((snap) => (
                     <option key={`head-${snap.id}`} value={snap.commitSha}>
-                      {shortSha(snap.commitSha)} • {snap.totalFiles} files • {formatDateTime(snap.analyzedAt)}
+                      {shortSha(snap.commitSha)}
+                      {snap.refLabel ? ` (${snap.refLabel})` : ''} • {snap.totalFiles} files •{' '}
+                      {formatDateTime(snap.analyzedAt)}
                     </option>
                   ))}
                 </select>

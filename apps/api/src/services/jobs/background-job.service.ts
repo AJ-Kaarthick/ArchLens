@@ -24,6 +24,7 @@ export interface ListBackgroundJobsFilter {
   jobType?: BackgroundJobType;
   status?: BackgroundJobStatus;
   limit?: number;
+  includePrivate?: boolean;
 }
 
 export interface BackgroundJobStore {
@@ -276,6 +277,9 @@ export class PostgresBackgroundJobStore implements BackgroundJobStore {
 
   async listJobs(filters: ListBackgroundJobsFilter = {}): Promise<BackgroundJob[]> {
     const conditions = [];
+    if (!filters.includePrivate) {
+      conditions.push(eq(repositories.isPrivate, false));
+    }
     if (filters.owner) {
       conditions.push(sql`lower(${repositories.owner}) = ${filters.owner.toLowerCase()}`);
     }

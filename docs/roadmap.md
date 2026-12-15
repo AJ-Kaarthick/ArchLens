@@ -115,12 +115,11 @@ ArchLens follows a staged, milestone-driven development roadmap. Each phase deli
 - **Bounded Zero-Clone Static Import Graph & Hub Hotspots:** Added `selectSourcePathsToFetch` (up to 20 prioritized non-test source files `<= 128 KB`), pure multi-language static import resolution (`extractImportGraph` for Node/TS, Python, Go, and Rust), and `architecture.importGraph` persisted transparently inside existing `analyses.architecture` `jsonb` rows with zero Drizzle migrations.
 - **Full-Stack Hotspot Surfacing:** Enriched `@archlens/shared` architecture graph edges (`imports`), `ARCHITECTURE.md` onboarding briefs, Web UI (`ArchitectureView` clickable hotspots, `ArchitectureMapView` inspector counts & `imports` edges, singular `1 file` grammar), and `@archlens/mcp` (`get_import_hotspots`).
 
-## Upcoming Milestones — Planned
+## v2.0.0 — Shipped
 
-### v2.0 — Planned
-- Session-scoped private repository PAT support
-- Commit-to-commit architecture diffing
-- Persistent background job state for long-running analysis and semantic indexing
+- **Persistent Background Jobs (`background_jobs`, `GET /api/jobs`):** Drizzle-migrated `background_jobs` ledger tracking `semantic_index` and `ai_explanation` runs across server restarts with startup stale-job recovery (`interrupted`) and sanitized failure messages.
+- **Ref-Targeted Snapshots & Commit-to-Commit Architecture Diffing (`?tab=diff`, `diff_architecture`):** Added optional `ref` ingestion on `POST /api/analyze` (storing normalized `analyses.ref_label`), `GET .../snapshots`, `GET .../diff` (full SHA or >=7-char prefixes), pure `diffAnalyses` in `@archlens/shared`, Web UI `DiffView` with inline ref ingestion, and the `diff_architecture` MCP tool.
+- **Session-Scoped Private Repository PAT Support (`X-GitHub-Token`, `sessionStorage`-only):** Enabled private repository analysis via per-request caller PATs without persisting credentials anywhere on the server (`repositories.is_private`, live GitHub read verification on cached private reads, `Cache-Control: private, no-store`, Fastify Pino header redaction, global `recent`/`jobs` isolation, Web `SessionPatModal`, and optional `ARCHLENS_GITHUB_TOKEN` in `@archlens/mcp`).
 
 ## Deferred / Ecosystem Clients — Future
 

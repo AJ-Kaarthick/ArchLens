@@ -48,6 +48,8 @@ describe('Server Infrastructure & Observability', () => {
       expect(paths).toContain('req.headers.cookie');
       expect(paths).toContain('req.headers["x-api-key"]');
       expect(paths).toContain('req.headers["github-token"]');
+      expect(paths).toContain('req.headers["x-github-token"]');
+      expect(paths).toContain('headers["x-github-token"]');
       expect(paths).toContain('token');
       expect(paths).toContain('apiKey');
       expect(paths).toContain('password');

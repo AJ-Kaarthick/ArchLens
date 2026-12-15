@@ -81,7 +81,7 @@ describe('Database Migration Runner', () => {
         const migrationRecords = await testClient`
           SELECT id, hash FROM drizzle.__drizzle_migrations;
         `;
-        expect(migrationRecords).toHaveLength(4);
+        expect(migrationRecords).toHaveLength(5);
 
         // Verify pgvector extension exists
         const extensions = await testClient`

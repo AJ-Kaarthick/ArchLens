@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { buildApp } from '../server.js';
 import type { BackgroundJobStore } from '../services/jobs/background-job.service.js';
+import type { RepositoryService } from '../services/repository.service.js';
+import { GitHubPrivateRepositoryError } from '../services/github.service.js';
 import type { BackgroundJob } from '@archlens/shared';
 
 function createMockJobStore(jobs: BackgroundJob[] = []): BackgroundJobStore {
@@ -88,7 +90,60 @@ describe('GET /api/jobs', () => {
       jobType: 'semantic_index',
       status: 'completed',
       limit: 5,
+      includePrivate: false,
     });
+
+    await app.close();
+  });
+
+  it('excludes private jobs globally and requires verified X-GitHub-Token when querying scoped private repo jobs', async () => {
+    const jobStore = createMockJobStore();
+    const mockRepoService = {
+      getLatestAnalysisWithRecord: vi
+        .fn()
+        .mockResolvedValueOnce({ analysis: {}, analysisId: 1, repositoryId: 1, isPrivate: true })
+        .mockRejectedValueOnce(new GitHubPrivateRepositoryError('acme', 'secret')),
+    } as unknown as RepositoryService;
+
+    const app = await buildApp({
+      logger: false,
+      jobStore,
+      repositoryService: mockRepoService,
+    });
+
+    // Global listing omits private repos even if token header is present
+    const globalRes = await app.inject({
+      method: 'GET',
+      url: '/api/jobs',
+      headers: { 'x-github-token': 'github_pat_valid123' },
+    });
+    expect(globalRes.statusCode).toBe(200);
+    expect(jobStore.listJobs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ includePrivate: false })
+    );
+
+    // Scoped owner+repo WITH verified token sets includePrivate: true
+    const scopedValid = await app.inject({
+      method: 'GET',
+      url: '/api/jobs?owner=acme&repo=secret',
+      headers: { 'x-github-token': 'github_pat_valid123' },
+    });
+    expect(scopedValid.statusCode).toBe(200);
+    expect(mockRepoService.getLatestAnalysisWithRecord).toHaveBeenCalledWith('acme', 'secret', {
+      githubToken: 'github_pat_valid123',
+    });
+    expect(jobStore.listJobs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ owner: 'acme', repo: 'secret', includePrivate: true })
+    );
+
+    // Scoped owner+repo WITH invalid/revoked token returns 403
+    const scopedInvalid = await app.inject({
+      method: 'GET',
+      url: '/api/jobs?owner=acme&repo=secret',
+      headers: { 'x-github-token': 'github_pat_revoked' },
+    });
+    expect(scopedInvalid.statusCode).toBe(403);
+    expect(scopedInvalid.json().error).toBe('PrivateRepositoryNotSupported');
 
     await app.close();
   });

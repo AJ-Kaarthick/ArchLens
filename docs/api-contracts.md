@@ -2,14 +2,18 @@
 
 All ArchLens API endpoints are RESTful, hosted by `apps/api` (Fastify), and strictly validated using Zod schemas defined in `packages/shared`.
 
+Private repositories are supported via an optional per-request `X-GitHub-Token` header (never logged or persisted). Cached private repository endpoints verify live read access against GitHub and return `403 PrivateRepositoryNotSupported` if missing or unauthorized.
+
 ---
 
 ## Shared Schemas (`@archlens/shared`)
 
 The shared package exports canonical Zod schemas and inferred TypeScript types:
 
-- `RepoInputSchema`: Validates repository input (`url` or `owner` + `repo`) and normalizes to `{ owner: string, repo: string }`.
-- `RepositoryMetadataSchema`: Canonical repository metadata (stars, forks, description, default branch, timestamps).
+- `RepoInputSchema`: Validates repository input (`url` or `owner` + `repo`, plus optional `ref` branch/tag/commit SHA) and normalizes to `{ owner, repo, ref? }`.
+- `RepositoryMetadataSchema`: Canonical repository metadata (stars, forks, description, default branch, optional `isPrivate`, timestamps).
+- `AnalysisSnapshotSummarySchema`, `TechStackVersionChangeSchema`, `HotspotDeltaSchema`, `LanguageDeltaSchema`, `ArchitectureDiffSchema`: Snapshot summary (`commitSha`, optional `refLabel`, counts) and deterministic commit-to-commit diff contracts.
+- `BackgroundJobStatusSchema`, `BackgroundJobTypeSchema`, `BackgroundJobSchema`: Persisted `semantic_index` and `ai_explanation` background job state contracts.
 - `ReadingGuidanceRoleSchema`, `ReadingGuidanceEvidenceSourceSchema`, `ReadingGuidanceItemSchema`: Grounded *Start Here* reading order steps with `evidence` and `evidenceSource` (`'manifest' | 'structure' | 'convention'`).
 - `LandmarkSelectionSchema`: Interactive landmark / Code Peek selection metadata including optional reading step and highlight bounds.
 - `AnalysisResultSchema`: Complete analysis result including metadata, `commitSha`, tech stack detections, architectural overview (with `readingGuidance`), structural metrics, and file tree items.
@@ -47,11 +51,12 @@ Ingests a repository via the GitHub REST API and performs synchronous determinis
 
   ```json
   {
-    "url": "facebook/react"
+    "url": "facebook/react",
+    "ref": "v18.3.0"
   }
   ```
 
-  _(Also accepts full URLs like `"https://github.com/facebook/react"` or separate `"owner"` and `"repo"` fields)._
+  _(Accepts optional `"ref"` branch/tag/commit SHA; also accepts full URLs like `"https://github.com/facebook/react"` or separate `"owner"` and `"repo"` fields. Send `X-GitHub-Token` header when analyzing private repositories.)_
 
 - **Success Response (`200 OK`):**
   Returns `AnalysisResult`:
@@ -484,16 +489,27 @@ Serves static assets for a registered preview workspace with strict Content Secu
 
 ---
 
-### 10. `GET /health`, `GET /health/liveness`, `GET /health/readiness`
+### 10. `GET /api/repositories/:owner/:repo/snapshots` & `GET /api/repositories/:owner/:repo/diff`
+
+- **`GET .../snapshots`:** Lists stored commit snapshots ordered descending (`?limit=20`, max `50`), returning `{ snapshots: AnalysisSnapshotSummary[] }` with `commitSha`, `refLabel`, `analyzedAt`, `totalFiles`, `totalBytes`, `primaryLanguage`, `techStackCount`, and `hasImportGraph`.
+- **`GET .../diff`:** Computes deterministic `ArchitectureDiff` between two stored snapshots (`?base=<sha-or-prefix>&head=<sha-or-prefix>`, >=7-char prefixes or full 40-char SHAs). Returns `400 ValidationError` on invalid/ambiguous prefixes, `404 NotFound` when missing, and `403 PrivateRepositoryNotSupported` if a private repository lacks valid `X-GitHub-Token` access.
+
+### 11. `GET /api/jobs`
+
+Lists persisted background jobs (`?owner=&repo=&jobType=semantic_index|ai_explanation&status=queued|running|completed|failed|interrupted&limit=20`), returning `{ jobs: BackgroundJob[] }`. Excludes private repositories unless `owner` and `repo` are both provided with a verified `X-GitHub-Token`.
+
+---
+
+### 12. `GET /health`, `GET /health/liveness`, `GET /health/readiness`
 
 Liveness, database readiness, and backward-compatible health probes (rate limiting disabled).
 
-- **`GET /health/liveness` (`200 OK`):** `{ "status": "ok", "check": "liveness", "version": "1.0.0", "uptime": ... }`
-- **`GET /health/readiness` (`200 OK` / `503`):** Executes `SELECT 1`; returns `{ "status": "ready", "check": "readiness", "database": "connected", "version": "1.0.0" }` or `503` when unreachable.
+- **`GET /health/liveness` (`200 OK`):** `{ "status": "ok", "check": "liveness", "version": "2.0.0", "uptime": ... }`
+- **`GET /health/readiness` (`200 OK` / `503`):** Executes `SELECT 1`; returns `{ "status": "ready", "check": "readiness", "database": "connected", "version": "2.0.0" }` or `503` when unreachable.
 - **`GET /health` (`200 OK`):**
   ```json
   {
     "status": "ok",
-    "version": "1.0.0"
+    "version": "2.0.0"
   }
   ```

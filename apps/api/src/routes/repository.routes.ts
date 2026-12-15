@@ -22,6 +22,7 @@ import {
   validateOwnerRepo,
 } from '../services/landmark-content.js';
 import { getRateLimitConfig, type RateLimitConfig } from '../config/rate-limit.js';
+import { extractGitHubTokenHeader } from '../utils/github-token.js';
 
 export function createRepositoryRoutes(
   customService?: RepositoryService,
@@ -79,9 +80,19 @@ export function createRepositoryRoutes(
           return reply.status(400).send(errorResponse);
         }
 
+        const githubToken = extractGitHubTokenHeader(request.headers as Record<string, unknown>);
         const startTime = Date.now();
         try {
-          const result = await service.analyze(owner, repo, ref ? { ref } : undefined);
+          const analyzeOptions =
+            ref || githubToken
+              ? {
+                  ...(ref ? { ref } : {}),
+                  ...(githubToken ? { githubToken } : {}),
+                }
+              : undefined;
+          const result = analyzeOptions
+            ? await service.analyze(owner, repo, analyzeOptions)
+            : await service.analyze(owner, repo);
           request.log.info(
             {
               event: 'analysis_completed',
@@ -110,7 +121,7 @@ export function createRepositoryRoutes(
             message: err.message,
             isRateLimit: false,
             suggestedAction:
-              'ArchLens currently supports public repositories only. Tenant-level access control is required for private repositories.',
+              'Unlock private repository access with a session GitHub PAT (X-GitHub-Token) having read permission, or analyze a public repository.',
           };
           return reply.status(403).send(errorResponse);
         }
@@ -182,8 +193,12 @@ export function createRepositoryRoutes(
         });
       }
 
+      const githubToken = extractGitHubTokenHeader(request.headers as Record<string, unknown>);
+
       try {
-        const result = await service.getLatestAnalysis(owner, repo);
+        const result = githubToken
+          ? await service.getLatestAnalysis(owner, repo, { githubToken })
+          : await service.getLatestAnalysis(owner, repo);
         if (!result) {
           return reply.status(404).send({
             error: 'NotFound',
@@ -194,6 +209,15 @@ export function createRepositoryRoutes(
         }
         return reply.status(200).send(result);
       } catch (err) {
+        if (err instanceof GitHubPrivateRepositoryError) {
+          return reply.status(403).send({
+            error: 'PrivateRepositoryNotSupported',
+            message: err.message,
+            isRateLimit: false,
+            suggestedAction:
+              'Unlock private repository access with a session GitHub PAT (X-GitHub-Token) having read permission, or analyze a public repository.',
+          });
+        }
         fastify.log.error(err);
         return reply.status(500).send({
           error: 'ServerError',
@@ -226,9 +250,12 @@ export function createRepositoryRoutes(
     // 4. GET /api/repositories/:owner/:repo/latest
     fastify.get('/api/repositories/:owner/:repo/latest', async (request, reply) => {
       const { owner, repo } = request.params as { owner: string; repo: string };
+      const githubToken = extractGitHubTokenHeader(request.headers as Record<string, unknown>);
 
       try {
-        const result = await service.getLatestAnalysis(owner, repo);
+        const result = githubToken
+          ? await service.getLatestAnalysis(owner, repo, { githubToken })
+          : await service.getLatestAnalysis(owner, repo);
         if (!result) {
           return reply.status(404).send({
             error: 'NotFound',
@@ -239,6 +266,15 @@ export function createRepositoryRoutes(
         }
         return reply.status(200).send(result);
       } catch (err) {
+        if (err instanceof GitHubPrivateRepositoryError) {
+          return reply.status(403).send({
+            error: 'PrivateRepositoryNotSupported',
+            message: err.message,
+            isRateLimit: false,
+            suggestedAction:
+              'Unlock private repository access with a session GitHub PAT (X-GitHub-Token) having read permission, or analyze a public repository.',
+          });
+        }
         fastify.log.error(err);
         return reply.status(500).send({
           error: 'ServerError',
@@ -265,6 +301,8 @@ export function createRepositoryRoutes(
         maxLines?: string;
       };
 
+      const githubToken = extractGitHubTokenHeader(request.headers as Record<string, unknown>);
+
       try {
         const { owner, repo } = validateOwnerRepo(rawOwner, rawRepo);
         const cleanPath = validateLandmarkPath(rawPath ?? '');
@@ -277,13 +315,22 @@ export function createRepositoryRoutes(
           repo,
           cleanPath,
           cleanRef,
-          excerptParams
+          githubToken ? { ...excerptParams, githubToken } : excerptParams
         );
 
+        const isPrivate =
+          githubToken !== undefined ||
+          (typeof service.isRepositoryPrivate === 'function'
+            ? await service.isRepositoryPrivate(owner, repo)
+            : false);
         const isImmutableRef = cleanRef !== undefined && COMMIT_SHA_REGEX.test(cleanRef);
         reply.header(
           'Cache-Control',
-          isImmutableRef ? 'public, max-age=3600, immutable' : 'no-cache'
+          isPrivate
+            ? 'private, no-store'
+            : isImmutableRef
+              ? 'public, max-age=3600, immutable'
+              : 'no-cache'
         );
 
         return reply.status(200).send(content);
@@ -369,6 +416,8 @@ export function createRepositoryRoutes(
       };
       const { limit: rawLimit } = request.query as { limit?: string };
 
+      const githubToken = extractGitHubTokenHeader(request.headers as Record<string, unknown>);
+
       try {
         const { owner, repo } = validateOwnerRepo(rawOwner, rawRepo);
         let limit = 20;
@@ -383,9 +432,20 @@ export function createRepositoryRoutes(
           limit = parsedLimit;
         }
 
-        const snapshots = await service.listSnapshots(owner, repo, limit);
+        const snapshots = githubToken
+          ? await service.listSnapshots(owner, repo, limit, { githubToken })
+          : await service.listSnapshots(owner, repo, limit);
         return reply.status(200).send({ snapshots });
       } catch (err: unknown) {
+        if (err instanceof GitHubPrivateRepositoryError) {
+          return reply.status(403).send({
+            error: 'PrivateRepositoryNotSupported',
+            message: err.message,
+            isRateLimit: false,
+            suggestedAction:
+              'Unlock private repository access with a session GitHub PAT (X-GitHub-Token) having read permission, or analyze a public repository.',
+          });
+        }
         if (err instanceof LandmarkValidationError) {
           return reply.status(400).send({
             error: 'ValidationError',
@@ -420,6 +480,8 @@ export function createRepositoryRoutes(
       };
       const { base, head } = request.query as { base?: string; head?: string };
 
+      const githubToken = extractGitHubTokenHeader(request.headers as Record<string, unknown>);
+
       try {
         const { owner, repo } = validateOwnerRepo(rawOwner, rawRepo);
         if (!base || !head || !base.trim() || !head.trim()) {
@@ -429,9 +491,20 @@ export function createRepositoryRoutes(
           );
         }
 
-        const diff = await service.diffSnapshots(owner, repo, base.trim(), head.trim());
+        const diff = githubToken
+          ? await service.diffSnapshots(owner, repo, base.trim(), head.trim(), { githubToken })
+          : await service.diffSnapshots(owner, repo, base.trim(), head.trim());
         return reply.status(200).send(diff);
       } catch (err: unknown) {
+        if (err instanceof GitHubPrivateRepositoryError) {
+          return reply.status(403).send({
+            error: 'PrivateRepositoryNotSupported',
+            message: err.message,
+            isRateLimit: false,
+            suggestedAction:
+              'Unlock private repository access with a session GitHub PAT (X-GitHub-Token) having read permission, or analyze a public repository.',
+          });
+        }
         if (err instanceof LandmarkValidationError) {
           return reply.status(400).send({
             error: 'ValidationError',

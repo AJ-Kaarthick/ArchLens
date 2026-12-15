@@ -59,14 +59,17 @@ export class AIService {
     target?: string | null,
     _promptVersion = 1,
     signal?: AbortSignal,
-    logger?: ProviderLogger
+    logger?: ProviderLogger,
+    githubToken?: string
   ): Promise<ExplainResponse> {
     const cleanOwner = owner.trim();
     const cleanRepo = repo.trim().replace(/\.git$/, '');
     const cleanTarget = target ? target.trim() : null;
     const overallDeadline = Date.now() + 18000;
 
-    const latestRecord = await this.repoService.getLatestAnalysisWithRecord(cleanOwner, cleanRepo);
+    const latestRecord = await this.repoService.getLatestAnalysisWithRecord(cleanOwner, cleanRepo, {
+      githubToken,
+    });
     if (!latestRecord) {
       throw new RepositoryNotAnalyzedError(cleanOwner, cleanRepo);
     }
@@ -85,7 +88,7 @@ export class AIService {
         cleanRepo,
         'README.md',
         analysis.commitSha || undefined,
-        { mode: 'full' }
+        { mode: 'full', githubToken }
       );
       if (readme && readme.content) {
         readmeExcerpt = readme.content;
@@ -148,13 +151,16 @@ export class AIService {
     topic: ExplainTopic,
     target?: string | null,
     promptVersion = 1,
-    forceRetry = false
+    forceRetry = false,
+    githubToken?: string
   ): Promise<InsightResponse> {
     const cleanOwner = owner.trim();
     const cleanRepo = repo.trim().replace(/\.git$/, '');
     const cleanTarget = target ? target.trim() : null;
 
-    const latestRecord = await this.repoService.getLatestAnalysisWithRecord(cleanOwner, cleanRepo);
+    const latestRecord = await this.repoService.getLatestAnalysisWithRecord(cleanOwner, cleanRepo, {
+      githubToken,
+    });
     if (!latestRecord) {
       throw new RepositoryNotAnalyzedError(cleanOwner, cleanRepo);
     }
@@ -273,6 +279,7 @@ export class AIService {
           target: cleanTarget,
           promptVersion,
           analysisId,
+          githubToken,
         });
 
         const currentAsStale: ExplainResponse | null =
@@ -311,6 +318,7 @@ export class AIService {
           target: cleanTarget,
           promptVersion,
           analysisId,
+          githubToken,
         });
         const older = await findOlderSuccessful();
         return {
@@ -421,14 +429,17 @@ export class AIService {
     repo: string,
     request: ExplainRequest,
     signal?: AbortSignal,
-    logger?: ProviderLogger
+    logger?: ProviderLogger,
+    githubToken?: string
   ): Promise<ExplainResponse> {
     const cleanOwner = owner.trim();
     const cleanRepo = repo.trim().replace(/\.git$/, '');
     const cleanTopic = request.topic;
     const cleanTarget = request.target ? request.target.trim() : null;
 
-    const latestRecord = await this.repoService.getLatestAnalysisWithRecord(cleanOwner, cleanRepo);
+    const latestRecord = await this.repoService.getLatestAnalysisWithRecord(cleanOwner, cleanRepo, {
+      githubToken,
+    });
     if (!latestRecord) {
       throw new RepositoryNotAnalyzedError(cleanOwner, cleanRepo);
     }
@@ -478,7 +489,8 @@ export class AIService {
       cleanTarget,
       promptVersion,
       signal,
-      logger
+      logger,
+      githubToken
     );
 
     const now = new Date();

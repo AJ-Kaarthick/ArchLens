@@ -10,6 +10,9 @@ import {
   postgresBackgroundJobStore,
   type BackgroundJobStore,
 } from '../services/jobs/background-job.service.js';
+import { repositoryService, type RepositoryService } from '../services/repository.service.js';
+import { GitHubPrivateRepositoryError } from '../services/github.service.js';
+import { extractGitHubTokenHeader } from '../utils/github-token.js';
 import { getRateLimitConfig, type RateLimitConfig } from '../config/rate-limit.js';
 
 function parseJobsQuery(rawQuery: Record<string, unknown>): {
@@ -66,10 +69,12 @@ function parseJobsQuery(rawQuery: Record<string, unknown>): {
 
 export function createJobsRoutes(
   customJobStore?: BackgroundJobStore,
-  customRateLimitConfig?: RateLimitConfig
+  customRateLimitConfig?: RateLimitConfig,
+  customRepositoryService?: RepositoryService
 ): FastifyPluginAsync {
   const jobStore = customJobStore || postgresBackgroundJobStore;
   const rateLimits = customRateLimitConfig || getRateLimitConfig();
+  const repoService = customRepositoryService || repositoryService;
 
   return async (fastify) => {
     fastify.get(
@@ -94,16 +99,37 @@ export function createJobsRoutes(
           return reply.status(400).send(errorResponse);
         }
 
+        const githubToken = extractGitHubTokenHeader(request.headers as Record<string, unknown>);
+
         try {
+          let includePrivate = false;
+          if (parsed.data.owner && parsed.data.repo && githubToken) {
+            // Verify caller PAT has live read permission for private repository jobs
+            await repoService.getLatestAnalysisWithRecord(parsed.data.owner, parsed.data.repo, {
+              githubToken,
+            });
+            includePrivate = true;
+          }
+
           const jobs = await jobStore.listJobs({
             owner: parsed.data.owner,
             repo: parsed.data.repo,
             jobType: parsed.data.jobType,
             status: parsed.data.status,
             limit: parsed.data.limit,
+            includePrivate,
           });
           return reply.status(200).send({ jobs });
         } catch (err) {
+          if (err instanceof GitHubPrivateRepositoryError) {
+            return reply.status(403).send({
+              error: 'PrivateRepositoryNotSupported',
+              message: err.message,
+              isRateLimit: false,
+              suggestedAction:
+                'Provide a valid GitHub Personal Access Token with read access to inspect jobs for this private repository.',
+            } satisfies ApiError);
+          }
           fastify.log.error(err);
           const errorResponse: ApiError = {
             error: 'ServerError',

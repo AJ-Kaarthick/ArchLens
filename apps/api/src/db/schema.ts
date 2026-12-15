@@ -3,6 +3,7 @@ import {
   serial,
   text,
   integer,
+  boolean,
   timestamp,
   jsonb,
   uniqueIndex,
@@ -28,6 +29,7 @@ export const repositories = pgTable(
     stars: integer('stars').notNull().default(0),
     forks: integer('forks').notNull().default(0),
     primaryLanguage: text('primary_language'),
+    isPrivate: boolean('is_private').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
   },
@@ -44,6 +46,7 @@ export const analyses = pgTable(
       .notNull()
       .references(() => repositories.id, { onDelete: 'cascade' }),
     commitSha: text('commit_sha'),
+    refLabel: text('ref_label'),
     techStack: jsonb('tech_stack').$type<TechStackDetection[]>().notNull(),
     architecture: jsonb('architecture').$type<ArchitectureOverview>().notNull(),
     metrics: jsonb('metrics').$type<StructuralMetrics>().notNull(),

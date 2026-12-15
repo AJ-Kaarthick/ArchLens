@@ -6,6 +6,7 @@ import { createArchLensMcpServer } from './server.js';
 async function main(): Promise<void> {
   const client = new ArchLensApiClient({
     baseUrl: process.env.ARCHLENS_API_URL,
+    githubToken: process.env.ARCHLENS_GITHUB_TOKEN,
   });
   const server = createArchLensMcpServer(client);
   const transport = new StdioServerTransport();
