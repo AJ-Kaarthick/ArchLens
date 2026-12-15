@@ -312,7 +312,7 @@ export class RetrievalService {
     owner: string,
     repo: string,
     analysisId: number,
-    options?: { force?: boolean }
+    options?: { force?: boolean; githubToken?: string }
   ): Promise<{ indexedChunks: number; failedFetches?: number }> {
     const flightKey = `${owner.toLowerCase()}/${repo.toLowerCase()}:${analysisId}:${options?.force ? 'force' : 'normal'}`;
     const inFlight = this.inFlightIndexAnalysis.get(flightKey);
@@ -336,7 +336,7 @@ export class RetrievalService {
     owner: string,
     repo: string,
     analysisId: number,
-    options?: { force?: boolean }
+    options?: { force?: boolean; githubToken?: string }
   ): Promise<{ indexedChunks: number; failedFetches?: number }> {
     const analysisRow = await db.query.analyses.findFirst({
       where: eq(analyses.id, analysisId),
@@ -376,7 +376,8 @@ export class RetrievalService {
           owner,
           repo,
           path,
-          analysisRow.commitSha || undefined
+          analysisRow.commitSha || undefined,
+          options?.githubToken ? { token: options.githubToken } : undefined
         );
 
         if (contentData && contentData.content) {
@@ -422,10 +423,14 @@ export class RetrievalService {
   async startIndexing(
     owner: string,
     repo: string,
-    options?: { force?: boolean }
+    options?: { force?: boolean; githubToken?: string }
   ): Promise<IndexStatusResponse> {
     const key = `${owner.toLowerCase()}/${repo.toLowerCase()}`;
-    const record = await this.repoService.getLatestAnalysisWithRecord(owner, repo);
+    const record = await this.repoService.getLatestAnalysisWithRecord(
+      owner,
+      repo,
+      options?.githubToken ? { githubToken: options.githubToken } : undefined
+    );
     if (!record) {
       throw new RepositoryNotAnalyzedError(
         `Repository '${owner}/${repo}' has not been analyzed yet. Run POST /api/analyze first.`
@@ -509,7 +514,7 @@ export class RetrievalService {
     repositoryId: number,
     analysisId: number,
     commitSha: string | null,
-    options?: { force?: boolean }
+    options?: { force?: boolean; githubToken?: string }
   ): void {
     const key = `${owner.toLowerCase()}/${repo.toLowerCase()}`;
     const jobKey = this.getSemanticJobKey(owner, repo, commitSha, analysisId);
@@ -575,9 +580,17 @@ export class RetrievalService {
   /**
    * Retrieves the current semantic indexing status for a repository.
    */
-  async getIndexStatus(owner: string, repo: string): Promise<IndexStatusResponse> {
+  async getIndexStatus(
+    owner: string,
+    repo: string,
+    options?: { githubToken?: string }
+  ): Promise<IndexStatusResponse> {
     const key = `${owner.toLowerCase()}/${repo.toLowerCase()}`;
-    const record = await this.repoService.getLatestAnalysisWithRecord(owner, repo);
+    const record = await this.repoService.getLatestAnalysisWithRecord(
+      owner,
+      repo,
+      options?.githubToken ? { githubToken: options.githubToken } : undefined
+    );
     if (!record) {
       throw new RepositoryNotAnalyzedError(
         `Repository '${owner}/${repo}' has not been analyzed yet. Run POST /api/analyze first.`
@@ -805,7 +818,8 @@ export class RetrievalService {
     owner: string,
     repo: string,
     queryInput: SearchQuery,
-    providedAnalysisId?: number
+    providedAnalysisId?: number,
+    options?: { githubToken?: string }
   ): Promise<SearchResponse> {
     const startTime = Date.now();
     const mode = queryInput.mode || 'hybrid';
@@ -828,7 +842,11 @@ export class RetrievalService {
       }
       analysisRow = row;
     } else {
-      const latest = await this.repoService.getLatestAnalysisWithRecord(owner, repo);
+      const latest = await this.repoService.getLatestAnalysisWithRecord(
+        owner,
+        repo,
+        options?.githubToken ? { githubToken: options.githubToken } : undefined
+      );
       if (!latest) {
         throw new RepositoryNotAnalyzedError(
           `Repository '${owner}/${repo}' has not been analyzed yet. Run POST /api/analyze first.`

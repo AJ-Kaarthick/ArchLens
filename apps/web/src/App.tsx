@@ -24,7 +24,9 @@ import { ExecutionView } from './components/ExecutionView.tsx';
 import { RecentlyAnalyzed } from './components/RecentlyAnalyzed.tsx';
 import { IntroSplash } from './components/IntroSplash.tsx';
 import { ArchMascot } from './components/ArchMascot.tsx';
+import { SessionPatModal } from './components/SessionPatModal.tsx';
 import { shouldShowIntro } from './utils/introState.ts';
+import { apiFetch, hasSessionPat } from './utils/apiClient.ts';
 import {
   parseRoute,
   buildRepoUrl,
@@ -56,6 +58,8 @@ import {
   RefreshCw,
   Terminal,
   GitCompare,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { Button } from './components/ui/Button.tsx';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from './components/ui/Card.tsx';
@@ -90,6 +94,8 @@ export function App() {
     execution: false,
     semanticIndex: true,
   });
+  const [patModalOpen, setPatModalOpen] = useState(false);
+  const [sessionPatActive, setSessionPatActive] = useState(() => hasSessionPat());
   const [capabilitiesReady, setCapabilitiesReady] = useState(false);
   const [showIntro, setShowIntro] = useState(() => shouldShowIntro());
   const handleIntroComplete = useCallback(() => {
@@ -114,7 +120,7 @@ export function App() {
   // Fetch server capabilities once on mount
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/capabilities')
+    apiFetch('/api/capabilities')
       .then(async (res) => {
         if (!res.ok) return null;
         return (await res.json()) as ServerCapabilities;
@@ -202,7 +208,7 @@ export function App() {
       setUnanalyzedRepo(null);
       setRepoInput(`${owner}/${repo}`);
 
-      fetch(`/api/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/latest`)
+      apiFetch(`/api/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/latest`)
         .then(async (res) => {
           if (isCancelled) return;
           if (res.ok) {
@@ -268,7 +274,7 @@ export function App() {
     setUnanalyzedRepo(null);
 
     try {
-      const res = await fetch('/api/analyze', {
+      const res = await apiFetch('/api/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: target }),
@@ -367,7 +373,7 @@ export function App() {
         params.set('ref', resolvedRef);
       }
 
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/repositories/${encodeURIComponent(analysis.repository.owner)}/${encodeURIComponent(
           analysis.repository.name
         )}/landmark-content?${params.toString()}`
@@ -496,7 +502,27 @@ export function App() {
             </button>
           </div>
 
-          <div className="flex items-center gap-4 text-xs text-slate-400">
+          <div className="flex items-center gap-3 text-xs text-slate-400">
+            <button
+              type="button"
+              onClick={() => setPatModalOpen(true)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition cursor-pointer ${
+                sessionPatActive
+                  ? 'bg-emerald-950/50 border-emerald-700/60 text-emerald-300 hover:bg-emerald-950/80'
+                  : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700 hover:text-white'
+              }`}
+              title="Manage session-only GitHub PAT for private repository access"
+            >
+              {sessionPatActive ? (
+                <Unlock size={12} className="text-emerald-400" />
+              ) : (
+                <Lock size={12} className="text-slate-400" />
+              )}
+              <span className="hidden sm:inline">
+                {sessionPatActive ? 'Session PAT Active' : 'Private Access'}
+              </span>
+            </button>
+
             <div className="hidden sm:flex items-center gap-2 px-3 py-1 bg-slate-950/60 rounded-full border border-slate-800">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
               <span>Bounded REST Ingestion</span>
@@ -665,6 +691,20 @@ export function App() {
               {error.suggestedAction && (
                 <div className="mt-2 p-2.5 rounded-lg bg-black/30 border border-white/10 text-xs font-medium text-white/95">
                   <strong>Recommended Action:</strong> {error.suggestedAction}
+                </div>
+              )}
+              {error.error === 'PrivateRepositoryNotSupported' && (
+                <div className="pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setPatModalOpen(true)}
+                    icon={<Lock size={13} />}
+                    className="border-red-400/40 bg-slate-950/60 text-white hover:bg-slate-900"
+                  >
+                    {sessionPatActive ? 'Update Session PAT' : 'Unlock with Session PAT'}
+                  </Button>
                 </div>
               )}
             </div>
@@ -1128,6 +1168,13 @@ export function App() {
           setLandmarkSelection(null);
           setLandmarkError(null);
         }}
+      />
+
+      {/* Session-Scoped Private Repo PAT Modal */}
+      <SessionPatModal
+        isOpen={patModalOpen}
+        onClose={() => setPatModalOpen(false)}
+        onPatChanged={(active) => setSessionPatActive(active)}
       />
     </div>
   );

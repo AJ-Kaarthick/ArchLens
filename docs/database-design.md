@@ -4,7 +4,7 @@ ArchLens uses **PostgreSQL** as its persistence layer, managed through **Drizzle
 
 ---
 
-## Schema Overview (Phase 7)
+## Schema Overview (v2.0.0)
 
 ```
 ┌────────────────────────────────────────┐
@@ -19,26 +19,28 @@ ArchLens uses **PostgreSQL** as its persistence layer, managed through **Drizzle
 │ stars: integer NOT NULL DEFAULT 0      │
 │ forks: integer NOT NULL DEFAULT 0      │
 │ primary_language: text                 │
+│ is_private: boolean NOT NULL (false)   │
 │ created_at: timestamptz NOT NULL       │
 │ updated_at: timestamptz NOT NULL       │
 └──────────────────┬─────────────────────┘
                    │ 1
-                   ├─────────────────────────────────────────┐
-                   │ N                                       │ N
-┌──────────────────▼─────────────────────┐ ┌─────────────────▼─────────────────────┐
-│                analyses                │ │        repository_executions        │
-├────────────────────────────────────────┤ ├─────────────────────────────────────┤
-│ id: serial PK                          │ │ id: serial PK                       │
-│ repository_id: integer FK (cascade)   │ │ repository_id: integer FK (cascade)   │
-│ commit_sha: text                       │ │ analysis_id: integer FK (set null)  │
-│ tech_stack: jsonb NOT NULL             │ │ execution_id: text UNIQUE NOT NULL  │
-│ architecture: jsonb NOT NULL           │ │ profile: text NOT NULL              │
-│ metrics: jsonb NOT NULL                │ │ status: text NOT NULL               │
-│ tree: jsonb NOT NULL                   │ │ exit_code: integer                  │
-│ analyzed_at: timestamptz NOT NULL      │ │ duration_ms: integer NOT NULL (0)   │
-└─────────┬──────────────────────┬───────┘ │ refusal_reason: text                │
-          │ 1                    │ 1       │ created_at: timestamptz NOT NULL    │
-          │                      │         └─────────────────────────────────────┘
+                   ├──────────────────────┬──────────────────────────────┐
+                   │ N                    │ N                            │ N
+┌──────────────────▼───────────────┐ ┌────▼─────────────────────┐ ┌──────▼────────────────────┐
+│             analyses             │ │  repository_executions   │ │      background_jobs      │
+├──────────────────────────────────┤ ├──────────────────────────┤ ├───────────────────────────┤
+│ id: serial PK                    │ │ id: serial PK            │ │ id: serial PK             │
+│ repository_id: integer FK(casc)  │ │ repository_id: FK(casc)  │ │ job_type: text NOT NULL   │
+│ commit_sha: text                 │ │ analysis_id: FK(setnull) │ │ job_key: text NOT NULL    │
+│ ref_label: text                  │ │ execution_id: text UNIQ  │ │ repository_id: FK(casc)   │
+│ tech_stack: jsonb NOT NULL       │ │ profile: text NOT NULL   │ │ commit_sha: text          │
+│ architecture: jsonb NOT NULL     │ │ status: text NOT NULL    │ │ status: text NOT NULL     │
+│ metrics: jsonb NOT NULL          │ │ exit_code: integer       │ │ metadata: jsonb           │
+│ tree: jsonb NOT NULL             │ │ duration_ms: int (0)     │ │ error: text               │
+│ analyzed_at: timestamptz NOT NULL│ │ refusal_reason: text     │ │ started_at: timestamptz   │
+└─────────┬────────────────┬───────┘ │ created_at: timestamptz  │ │ completed_at: timestamptz │
+          │ 1              │ 1       └──────────────────────────┘ │ updated_at: timestamptz   │
+          │                │                                      └───────────────────────────┘
           │ N                    │ N
 ┌─────────▼──────────────┐ ┌─────▼───────────────────────────────┐
 │    ai_explanations     │ │                code_chunks          │
@@ -73,11 +75,11 @@ Stores canonical repository metadata ingested from GitHub.
 - **Unique Constraint / Index:**
   `CREATE UNIQUE INDEX IF NOT EXISTS repositories_owner_name_unique ON repositories (owner, name);`
 - **Upsert Behavior:**
-  When a repository is re-analyzed, its metadata (stars, forks, description, default branch, updated timestamp) is updated in-place using PostgreSQL's `ON CONFLICT (owner, name) DO UPDATE`. This guarantees that no duplicate repository records are created.
+  When a repository is re-analyzed, its metadata (stars, forks, description, default branch, `is_private`, updated timestamp) is updated in-place using PostgreSQL's `ON CONFLICT (owner, name) DO UPDATE`. Global recent-repository queries (`GET /api/repositories/recent`) strictly filter `is_private = false`.
 
 ### 2. `analyses`
 
-Stores historical analysis snapshots linked to a repository.
+Stores historical analysis snapshots linked to a repository (plus optional compact `ref_label` metadata such as `v1.1.0` or `main` for snapshot selection).
 
 - **Foreign Key:** `repository_id` references `repositories(id)` with `ON DELETE CASCADE`.
 - **Indices:**
@@ -124,6 +126,16 @@ Stores sandboxed process and live preview execution logs.
   - `CREATE UNIQUE INDEX IF NOT EXISTS repository_executions_execution_id_unique ON repository_executions (execution_id);`
   - `CREATE INDEX IF NOT EXISTS repository_executions_repo_idx ON repository_executions (repository_id);`
 - **Audit Columns:** Records `profile` (`node-script` or `static-web`), `status` (`'success'`, `'failed'`, `'timeout'`, `'refused'`, or `'error'`), `exit_code`, `duration_ms`, `refusal_reason`, and timestamps.
+
+### 6. `background_jobs`
+
+Persists asynchronous `semantic_index` and `ai_explanation` background job lifecycles across server restarts (never storing raw PATs or credentials in `metadata` or `error`).
+
+- **Foreign Key:** `repository_id` references `repositories(id)` with `ON DELETE CASCADE`.
+- **Indices:**
+  - `CREATE INDEX IF NOT EXISTS background_jobs_job_key_idx ON background_jobs (job_key);`
+  - `CREATE INDEX IF NOT EXISTS background_jobs_repo_type_updated_idx ON background_jobs (repository_id, job_type, updated_at);`
+- **Startup Recovery:** On boot, `recoverInterruptedJobs()` transitions any stale `queued` or `running` rows to `interrupted`, ensuring `GET /api/repositories/:owner/:repo/index-status` and `GET /api/jobs` reflect interrupted work accurately.
 
 ---
 

@@ -29,6 +29,13 @@
       "when": 1797300716200,
       "tag": "0003_giant_carnage",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1797356145799,
+      "tag": "0004_tearful_pride",
+      "breakpoints": true
     }
   ]
 }

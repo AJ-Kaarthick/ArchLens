@@ -49,11 +49,13 @@ export function createLoggerConfig(
         'req.headers.cookie',
         'req.headers["x-api-key"]',
         'req.headers["github-token"]',
+        'req.headers["x-github-token"]',
         'req.headers["gemini-api-key"]',
         'headers.authorization',
         'headers.cookie',
         'headers["x-api-key"]',
         'headers["github-token"]',
+        'headers["x-github-token"]',
         'headers["gemini-api-key"]',
         'token',
         'apiKey',
@@ -183,6 +185,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   app.register(cors, {
     origin: '*',
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-GitHub-Token', 'X-Request-Id'],
   });
 
   const rateLimitCfg = options.rateLimitConfig || getRateLimitConfig();
@@ -209,7 +212,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   app.register(createAiRoutes(options.aiService, rateLimitCfg));
   app.register(createSearchRoutes(options.retrievalService, rateLimitCfg));
   app.register(createCapabilitiesRoutes({ enableUnsafeDevSandbox: options.enableUnsafeDevSandbox }));
-  app.register(createJobsRoutes(options.jobStore, rateLimitCfg));
+  app.register(createJobsRoutes(options.jobStore, rateLimitCfg, options.repositoryService));
 
   // Gating of execution and preview routes (disabled by default in all environments)
   const isSandboxActive =

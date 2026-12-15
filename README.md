@@ -8,7 +8,7 @@ ArchLens is an open-source platform that enables developers, contributors, and t
 
 ## Project Status
 
-**Current Status:** ArchLens v1.3.0 — Production Ready.
+**Current Status:** ArchLens v2.0.0 — Production Ready.
 
 ArchLens features a fully functional, deterministic repository analysis engine (with evidence-linked *Start Here* reading guidance and commit-pinned Interactive Landmark Code Peek), paired with an optional, grounded AI reasoning layer with multi-tier fallback, intelligent code chunking with hybrid/semantic/lexical search (`pgvector` with relational cosine and lexical fallbacks), a refined, accessible React developer explorer, an optional host execution and live preview subsystem (`ENABLE_UNSAFE_DEV_SANDBOX=false` by default across all environments), production-ready Drizzle migrations, in-memory rate limiting, and unprivileged Docker containerization.
 
@@ -39,7 +39,8 @@ ArchLens solves this by establishing a **factual, deterministic baseline** as it
 - **Interactive Architecture Map (`?tab=map`) & Grab-to-Pan Canvas:** Pure-TypeScript layered Precision Blueprint graph (`buildArchitectureGraph` in `@archlens/shared`), native pointer grab-to-pan (`cursor-grab` / `cursor-grabbing`), cursor-anchored wheel/pinch zoom (`mapViewport.ts`), layer visibility toggles, interactive node inspector with Code Peek, one-click Mermaid (`.mmd`) / standalone `.svg` exports, and immutable `Cache-Control` headers for explicit 40-character commit SHA refs on `/landmark-content`.
 - **One-Click `ARCHITECTURE.md` Onboarding Brief:** Copy or download a deterministic, copy-paste-ready `ARCHITECTURE.md` onboarding brief (`buildOnboardingBrief` in `@archlens/shared`) combining repository metadata, workspaces, *Start Here* reading order, entrypoints, landmarks, tech stack, structural metrics, static import hotspots, and an embedded Mermaid diagram.
 - **Modular Per-Ecosystem Analyzers & Bounded Static Import Graph (`v1.3.0`):** Dedicated `node`, `python`, `go`, and `rust` analyzer plugins under `apps/api/src/services/analyzer/ecosystems/` paired with zero-clone bounded static import extraction (up to 20 prioritized non-test source files `<= 128 KB`) and hub hotspot ranking (`architecture.importGraph`) with graceful rate-limit/error fallback.
-- **Local Stdio MCP Server (`@archlens/mcp`):** Model Context Protocol stdio server under `packages/mcp` exposing 9 deterministic tools (`analyze_repository`, `get_latest_analysis`, `get_architecture_map`, `generate_onboarding_brief`, `get_import_hotspots`, `peek_code`, `search_repository`, `list_recent_repositories`, `get_capabilities`) over HTTP against `ARCHLENS_API_URL`.
+- **Session-Scoped Private Repo PATs, Commit-to-Commit Architecture Diff & Persistent Background Jobs (`v2.0.0`):** Unlock private GitHub repositories per browser tab via `sessionStorage` (`X-GitHub-Token`, never stored in PostgreSQL or logs), compare any two analyzed snapshots (`?tab=diff`, `POST /api/analyze` with `ref`, `GET .../snapshots`, `GET .../diff`), and track durable semantic indexing & AI explanation jobs across restarts (`background_jobs`, `GET /api/jobs`).
+- **Local Stdio MCP Server (`@archlens/mcp`):** Model Context Protocol stdio server under `packages/mcp` exposing 10 deterministic tools (`analyze_repository`, `get_latest_analysis`, `get_architecture_map`, `generate_onboarding_brief`, `get_import_hotspots`, `diff_architecture`, `peek_code`, `search_repository`, `list_recent_repositories`, `get_capabilities`) over HTTP against `ARCHLENS_API_URL` (with optional `ARCHLENS_GITHUB_TOKEN` session header forwarding).
 - **Structural Metrics:** Computes language breakdowns, file category distributions, total bytes, and identifies top 10 largest files.
 - **Semantic, Hybrid & Lexical Code Retrieval:** Line-aware chunking engine (50 lines per chunk, 10-line overlap) for source, doc, and config files with `lexical`, `semantic`, and `hybrid` search modes, metadata filtering (category and limit in the UI; `pathPrefix` at the API level), similarity score ranking, and execution timing—operating purely on indexed text slices without executing repository code.
 - **Multi-Tier Search & Vector Persistence:** PostgreSQL `code_chunks` table supporting native `pgvector` (HNSW cosine distance) when the extension is available, with automatic relational in-memory cosine fallback and chunk/tree lexical fallbacks (`chunk_lexical`, `unindexed_tree`) when embeddings are unavailable or unindexed.
@@ -261,7 +262,8 @@ Build the shared and MCP packages, ensure the ArchLens API server is running (de
       "command": "node",
       "args": ["/path/to/ArchLens/packages/mcp/dist/index.js"],
       "env": {
-        "ARCHLENS_API_URL": "http://localhost:3000"
+        "ARCHLENS_API_URL": "http://localhost:3000",
+        "ARCHLENS_GITHUB_TOKEN": "(optional read-only PAT for private repos)"
       }
     }
   }
@@ -327,10 +329,12 @@ All payloads and responses are validated via Zod contracts defined in `@archlens
 
 Synchronously ingests and analyzes a repository.
 
-- **Payload:** `{ "url": "owner/repo" }` or `{ "url": "https://github.com/owner/repo" }`
+- **Payload:** `{ "url": "owner/repo", "ref": "optional-branch-tag-or-sha" }` or `{ "owner": "owner", "repo": "repo", "ref": "optional" }`
+- **Headers:** Optional `X-GitHub-Token: <pat>` for private repositories.
 - **Response (200):** `AnalysisResult` (metadata, tech stack, architecture, metrics, file tree)
 - **Error (429):** Structured `ApiError` with rate limit reset timestamp and actionable tip.
-- **Error (404):** Repository not found or private.
+- **Error (403):** `PrivateRepositoryNotSupported` when attempting private repository access without a valid caller `X-GitHub-Token`.
+- **Error (404):** Repository or ref not found.
 - **Error (400):** Repository tree exceeds 10,000 files, or invalid input.
 
 ### `GET /api/repository/latest-analysis`
@@ -417,12 +421,20 @@ Executes `lexical`, `semantic`, or `hybrid` search over repository code chunks w
 
 Triggers asynchronous background chunking/embedding indexing (`202` queued or `200` already ready) and reports indexing progress (`not_indexed | indexing | ready | failed`).
 
+### `GET /api/repositories/:owner/:repo/snapshots` & `GET .../diff`
+
+Lists stored commit snapshots (`?limit=20`, including optional `refLabel`) and computes deterministic commit-to-commit architectural diffs (`?base=<sha>&head=<sha>`, supporting full 40-char SHAs or unique >=7-char prefixes). Private repositories require a verified `X-GitHub-Token`.
+
+### `GET /api/jobs`
+
+Lists PostgreSQL-backed `background_jobs` (`semantic_index`, `ai_explanation`) ordered by `updated_at DESC` (`?owner=&repo=&jobType=&status=&limit=20`). Private repo jobs are excluded globally and require matching `owner`, `repo`, and verified `X-GitHub-Token` access.
+
 ### `GET /health`, `GET /health/liveness`, `GET /health/readiness`
 
 Standardized health probes for container orchestration and monitoring:
-- `GET /health/liveness`: Process liveness check returning service status, uptime, and application version `1.0.0`.
+- `GET /health/liveness`: Process liveness check returning service status, uptime, and application version `2.0.0`.
 - `GET /health/readiness`: Database readiness probe verifying PostgreSQL connectivity.
-- `GET /health`: Backward-compatible health probe returning `{ status: "ok", version: "1.0.0" }`.
+- `GET /health`: Backward-compatible health probe returning `{ status: "ok", version: "2.0.0" }`.
 
 ---
 
@@ -460,14 +472,15 @@ Standardized health probes for container orchestration and monitoring:
 - **[x] v1.1.0:** Interactive Architecture Map (`?tab=map`), grab-to-pan & cursor-anchored zoom, Mermaid/SVG export, unified Code Peek citations, and commit-pinned `Cache-Control` headers.
 - **[x] v1.2.0:** Shared graph & `ARCHITECTURE.md` Onboarding Brief generator (`@archlens/shared`), one-click Web brief copy/download, and `@archlens/mcp` local stdio MCP server.
 - **[x] v1.3.0:** Modular per-ecosystem analyzer plugins (`node`, `python`, `go`, `rust`), bounded zero-clone static import graph & hub hotspot detection, `get_import_hotspots` MCP tool, and UI/brief hotspot integration.
-- **[ ] v2.0+:** _Planned_ — Session-scoped private repo PAT support, commit-to-commit architecture diffing, persistent background jobs, and companion client integrations.
+- **[x] v2.0.0:** Session-scoped private repo PAT support (`X-GitHub-Token`, `sessionStorage`-only, live permission verification, `Cache-Control: private, no-store`), commit-to-commit architecture diffing (`?tab=diff`, `diff_architecture`), `analyses.ref_label` snapshot labels, and PostgreSQL-persisted `background_jobs` (`GET /api/jobs`).
+- **[ ] Future:** Distributed task queues (Redis/BullMQ), multi-instance shared rate limiting, and companion client integrations.
 
 ---
 
 ## Security
 
 - **Host Execution Containment:** The host-process Node execution and live preview subsystem is strictly disabled by default (`ENABLE_UNSAFE_DEV_SANDBOX=false`). Because host-process execution lacks kernel-level sandbox isolation (cgroups, microVMs), it cannot safely execute untrusted or hostile code. Normal product deployments do not expose execution or preview routes. An unsafe development mode is available solely for local testing via `ENABLE_UNSAFE_DEV_SANDBOX=yes`. Arbitrary `inlineCode` submissions are strictly refused.
-- **Public Repository Policy:** ArchLens operates on public repositories only. Private repository ingestion is rejected with typed HTTP 403 `PrivateRepositoryNotSupported` errors to prevent unauthorized access via server-side `GITHUB_TOKEN` credentials.
+- **Private Repository Access Policy (`v2.0.0`):** Public repositories require no token. Private repositories are strictly blocked with HTTP `403 PrivateRepositoryNotSupported` unless the caller supplies an explicit session GitHub PAT via `X-GitHub-Token` (stored strictly in browser `sessionStorage` or MCP `ARCHLENS_GITHUB_TOKEN`). Server-side `GITHUB_TOKEN` never authorizes private repositories for unauthenticated callers, private snapshots are excluded from global `recent` and `jobs` queries, cached private reads re-verify live GitHub read permission, and `/landmark-content` enforces `Cache-Control: private, no-store` on private repos or PAT requests.
 - **Trust Proxy & Rate Limiting:** Behind reverse proxies such as Nginx, ArchLens respects trusted private subnets (`TRUST_PROXY`) to isolate client IPs and prevent cross-client rate-limit exhaustion.
 - **No Secret Leakage:** GitHub credentials (`GITHUB_TOKEN`) and AI provider keys (`GEMINI_API_KEY`) are strictly loaded server-side in `apps/api` and are never forwarded to the client or embedded in client bundles. Attempt logs redact all credentials.
 - **Prompt-Injection Defense:** Untrusted repository content (README and description) is bounded to 2,000 characters, stripped of delimiter tags (`</?untrusted_content[^>]*>`), and isolated inside `<untrusted_content>` tags with strict system instructions prohibiting execution of untrusted instructions.

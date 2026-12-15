@@ -3,6 +3,7 @@ import { Clock, Star, ArrowRight, Sparkles } from 'lucide-react';
 import type { RecentRepository } from '@archlens/shared';
 import { Card } from './ui/Card.tsx';
 import { Badge } from './ui/Badge.tsx';
+import { apiFetch } from '../utils/apiClient.ts';
 
 interface RecentlyAnalyzedProps {
   onSelectRepo: (repoPath: string) => void;
@@ -44,7 +45,7 @@ export function RecentlyAnalyzed({ onSelectRepo, disabled }: RecentlyAnalyzedPro
 
     async function fetchRecent() {
       try {
-        const res = await fetch('/api/repositories/recent?limit=10');
+        const res = await apiFetch('/api/repositories/recent?limit=10');
         if (res.ok) {
           const data: RecentRepository[] = await res.json();
           if (!cancelled) {

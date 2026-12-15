@@ -1,4 +1,4 @@
-export const ARCHLENS_VERSION = '1.3.0';
+export const ARCHLENS_VERSION = '2.0.0';
 
 export * from './contracts/repository.js';
 export * from './contracts/ai.js';

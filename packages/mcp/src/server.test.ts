@@ -509,4 +509,33 @@ describe('ArchLens MCP Server', () => {
       await close();
     }
   });
+
+  it('forwards X-GitHub-Token header when githubToken is configured and omits it when unset', async () => {
+    const analysis = makeAnalysis();
+    const fetchWithToken = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>(
+      async () => jsonResponse(analysis)
+    );
+    const clientWithToken = new ArchLensApiClient({
+      baseUrl: 'http://localhost:3000',
+      githubToken: '  github_pat_mcp_session_token  ',
+      fetchFn: fetchWithToken,
+    });
+    await clientWithToken.getLatestAnalysis('acme', 'private-repo');
+    const sentInit = fetchWithToken.mock.calls[0][1];
+    expect((sentInit?.headers as Record<string, string>)['X-GitHub-Token']).toBe(
+      'github_pat_mcp_session_token'
+    );
+
+    const fetchWithoutToken = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>(
+      async () => jsonResponse(analysis)
+    );
+    const clientWithoutToken = new ArchLensApiClient({
+      baseUrl: 'http://localhost:3000',
+      githubToken: '',
+      fetchFn: fetchWithoutToken,
+    });
+    await clientWithoutToken.getLatestAnalysis('acme', 'public-repo');
+    const publicInit = fetchWithoutToken.mock.calls[0][1];
+    expect((publicInit?.headers as Record<string, string>)['X-GitHub-Token']).toBeUndefined();
+  });
 });

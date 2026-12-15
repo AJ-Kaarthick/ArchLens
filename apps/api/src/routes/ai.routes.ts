@@ -13,6 +13,8 @@ import {
 } from '../services/ai/provider.interface.js';
 import { getRateLimitConfig, type RateLimitConfig } from '../config/rate-limit.js';
 import { sanitizeErrorMessage } from '../services/ai/sanitize-error.js';
+import { GitHubPrivateRepositoryError } from '../services/github.service.js';
+import { extractGitHubTokenHeader } from '../utils/github-token.js';
 
 export function createAiRoutes(
   customService?: AIService,
@@ -76,14 +78,25 @@ export function createAiRoutes(
         reply.raw.on('close', onClientClose);
         request.raw.socket?.on('close', onClientClose);
 
+        const githubToken = extractGitHubTokenHeader(request.headers as Record<string, unknown>);
+
         try {
-          const response = await service.explain(
-            owner,
-            repo,
-            parsedRequest,
-            clientAbortController.signal,
-            request.log
-          );
+          const response = githubToken
+            ? await service.explain(
+                owner,
+                repo,
+                parsedRequest,
+                clientAbortController.signal,
+                request.log,
+                githubToken
+              )
+            : await service.explain(
+                owner,
+                repo,
+                parsedRequest,
+                clientAbortController.signal,
+                request.log
+              );
           request.log.info(
             {
               event: 'ai_explanation_completed',
@@ -126,6 +139,16 @@ export function createAiRoutes(
             };
             return reply.status(499).send(errorResponse);
           }
+
+        if (err instanceof GitHubPrivateRepositoryError) {
+          return reply.status(403).send({
+            error: 'PrivateRepositoryNotSupported',
+            message: sanitizeErrorMessage(err.message),
+            isRateLimit: false,
+            suggestedAction:
+              'Unlock private repository access with a session GitHub PAT (X-GitHub-Token) having read permission.',
+          } satisfies ApiError);
+        }
 
         if (err instanceof RepositoryNotAnalyzedError) {
           const errorResponse: ApiError = {
@@ -280,18 +303,39 @@ export function createAiRoutes(
 
         const target = parsedQuery.data.target ?? null;
         const { promptVersion, forceRetry } = parsedQuery.data;
+        const githubToken = extractGitHubTokenHeader(request.headers as Record<string, unknown>);
 
         try {
-          const response = await service.getOrEnqueueInsight(
-            owner,
-            repo,
-            validTopic.data,
-            target,
-            promptVersion,
-            forceRetry
-          );
+          const response = githubToken
+            ? await service.getOrEnqueueInsight(
+                owner,
+                repo,
+                validTopic.data,
+                target,
+                promptVersion,
+                forceRetry,
+                githubToken
+              )
+            : await service.getOrEnqueueInsight(
+                owner,
+                repo,
+                validTopic.data,
+                target,
+                promptVersion,
+                forceRetry
+              );
           return reply.status(200).send(response);
         } catch (err: unknown) {
+          if (err instanceof GitHubPrivateRepositoryError) {
+            return reply.status(403).send({
+              error: 'PrivateRepositoryNotSupported',
+              message: sanitizeErrorMessage(err.message),
+              isRateLimit: false,
+              suggestedAction:
+                'Unlock private repository access with a session GitHub PAT (X-GitHub-Token) having read permission.',
+            } satisfies ApiError);
+          }
+
           if (err instanceof RepositoryNotAnalyzedError) {
             const errorResponse: ApiError = {
               error: 'RepositoryNotAnalyzed',
@@ -365,18 +409,39 @@ export function createAiRoutes(
 
         const target = parsedBody.data.target ?? null;
         const { promptVersion } = parsedBody.data;
+        const githubToken = extractGitHubTokenHeader(request.headers as Record<string, unknown>);
 
         try {
-          const response = await service.getOrEnqueueInsight(
-            owner,
-            repo,
-            validTopic.data,
-            target,
-            promptVersion,
-            true
-          );
+          const response = githubToken
+            ? await service.getOrEnqueueInsight(
+                owner,
+                repo,
+                validTopic.data,
+                target,
+                promptVersion,
+                true,
+                githubToken
+              )
+            : await service.getOrEnqueueInsight(
+                owner,
+                repo,
+                validTopic.data,
+                target,
+                promptVersion,
+                true
+              );
           return reply.status(200).send(response);
         } catch (err: unknown) {
+          if (err instanceof GitHubPrivateRepositoryError) {
+            return reply.status(403).send({
+              error: 'PrivateRepositoryNotSupported',
+              message: sanitizeErrorMessage(err.message),
+              isRateLimit: false,
+              suggestedAction:
+                'Unlock private repository access with a session GitHub PAT (X-GitHub-Token) having read permission.',
+            } satisfies ApiError);
+          }
+
           if (err instanceof RepositoryNotAnalyzedError) {
             const errorResponse: ApiError = {
               error: 'RepositoryNotAnalyzed',

@@ -8,6 +8,7 @@ import type {
   LandmarkSelection,
 } from '@archlens/shared';
 import ReactMarkdown from 'react-markdown';
+import { apiFetch } from '../utils/apiClient.ts';
 import {
   type LucideIcon,
   Sparkles,
@@ -187,7 +188,7 @@ export const AIInsightsView: React.FC<AIInsightsViewProps> = ({
         if (forceRetry) params.set('forceRetry', 'true');
         const queryString = params.toString() ? `?${params.toString()}` : '';
 
-        const res = await fetch(
+        const res = await apiFetch(
           `/api/repositories/${owner}/${repo}/insights/${topicToFetch}${queryString}`,
           {
             method: 'GET',

@@ -135,13 +135,14 @@ export class GitHubService {
     this.token = options.token !== undefined ? options.token : process.env.GITHUB_TOKEN;
   }
 
-  private getHeaders(): Record<string, string> {
+  private getHeaders(tokenOverride?: string): Record<string, string> {
     const headers: Record<string, string> = {
       Accept: 'application/vnd.github.v3+json',
       'User-Agent': 'ArchLens-Engine/1.0',
     };
-    if (this.token && this.token.trim().length > 0) {
-      headers.Authorization = `Bearer ${this.token.trim()}`;
+    const effectiveToken = tokenOverride !== undefined ? tokenOverride : this.token;
+    if (effectiveToken && effectiveToken.trim().length > 0) {
+      headers.Authorization = `Bearer ${effectiveToken.trim()}`;
     }
     return headers;
   }
@@ -171,7 +172,7 @@ export class GitHubService {
 
   private async fetchGitHub(
     endpoint: string,
-    options: { timeoutMs?: number; signal?: AbortSignal } = {}
+    options: { timeoutMs?: number; signal?: AbortSignal; token?: string } = {}
   ): Promise<Response> {
     const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
     const timeoutMs = options.timeoutMs ?? 10000;
@@ -201,7 +202,7 @@ export class GitHubService {
     try {
       const res = await fetch(url, {
         method: 'GET',
-        headers: this.getHeaders(),
+        headers: this.getHeaders(options.token),
         signal: combinedSignal,
       });
 
@@ -228,7 +229,7 @@ export class GitHubService {
   async getRepositoryMetadata(
     owner: string,
     repo: string,
-    options?: { timeoutMs?: number; signal?: AbortSignal }
+    options?: { timeoutMs?: number; signal?: AbortSignal; token?: string }
   ): Promise<RepositoryMetadata> {
     const res = await this.fetchGitHub(`/repos/${owner}/${repo}`, options);
 
@@ -245,7 +246,9 @@ export class GitHubService {
     }
 
     const data = (await res.json()) as any;
-    if (data.private) {
+    const isPrivate = Boolean(data.private);
+    const hasCallerToken = Boolean(options?.token && options.token.trim().length > 0);
+    if (isPrivate && !hasCallerToken) {
       throw new GitHubPrivateRepositoryError(owner, repo);
     }
     return {
@@ -258,6 +261,7 @@ export class GitHubService {
       stars: data.stargazers_count ?? 0,
       forks: data.forks_count ?? 0,
       primaryLanguage: data.language || null,
+      isPrivate,
       createdAt: data.created_at || new Date().toISOString(),
       updatedAt: data.updated_at || new Date().toISOString(),
     };
@@ -267,7 +271,7 @@ export class GitHubService {
     owner: string,
     repo: string,
     ref = 'HEAD',
-    options?: { timeoutMs?: number; signal?: AbortSignal }
+    options?: { timeoutMs?: number; signal?: AbortSignal; token?: string }
   ): Promise<HeadCommitInfo> {
     const res = await this.fetchGitHub(`/repos/${owner}/${repo}/commits/${ref}`, options);
 
@@ -297,10 +301,12 @@ export class GitHubService {
   async getGitTree(
     owner: string,
     repo: string,
-    branchOrSha: string
+    branchOrSha: string,
+    options?: { timeoutMs?: number; signal?: AbortSignal; token?: string }
   ): Promise<{ sha: string; tree: RawGitTreeItem[]; truncated: boolean }> {
     const res = await this.fetchGitHub(
-      `/repos/${owner}/${repo}/git/trees/${branchOrSha}?recursive=1`
+      `/repos/${owner}/${repo}/git/trees/${branchOrSha}?recursive=1`,
+      options
     );
 
     if (res.status === 404) {
@@ -329,13 +335,15 @@ export class GitHubService {
     owner: string,
     repo: string,
     path: string,
-    ref?: string
+    ref?: string,
+    options?: { timeoutMs?: number; signal?: AbortSignal; token?: string }
   ): Promise<LandmarkContent> {
     const normalizedPath = validateLandmarkPath(path);
     const encodedPath = normalizedPath.split('/').map(encodeURIComponent).join('/');
     const query = ref ? `?ref=${encodeURIComponent(ref)}` : '';
     const res = await this.fetchGitHub(
-      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}${query}`
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}${query}`,
+      options
     );
 
     if (res.status === 404) {
@@ -397,7 +405,20 @@ export class GitHubService {
       const timer = setTimeout(() => fallbackController.abort(), 10000);
       if (typeof timer.unref === 'function') timer.unref();
       try {
-        const rawRes = await fetch(downloadUrl.toString(), { signal: fallbackController.signal });
+        const rawHeaders: Record<string, string> = {};
+        const effectiveToken = options?.token !== undefined ? options.token : this.token;
+        const allowedHosts = new Set(['raw.githubusercontent.com', 'api.github.com']);
+        if (
+          effectiveToken &&
+          effectiveToken.trim().length > 0 &&
+          allowedHosts.has(downloadUrl.hostname.toLowerCase())
+        ) {
+          rawHeaders.Authorization = `Bearer ${effectiveToken.trim()}`;
+        }
+        const rawRes = await fetch(downloadUrl.toString(), {
+          signal: fallbackController.signal,
+          headers: rawHeaders,
+        });
         if (!rawRes.ok) {
           throw new GitHubApiError(`Failed to download raw file content (${rawRes.status}).`, rawRes.status);
         }

@@ -16,6 +16,7 @@ import type {
 
 export interface ArchLensClientOptions {
   baseUrl?: string;
+  githubToken?: string;
   fetchFn?: typeof fetch;
 }
 
@@ -76,11 +77,16 @@ export class ArchLensClientError extends Error {
 
 export class ArchLensApiClient {
   public readonly baseUrl: string;
+  private readonly githubToken?: string;
   private readonly fetchFn: typeof fetch;
 
   constructor(options: ArchLensClientOptions = {}) {
     const rawUrl = options.baseUrl ?? process.env.ARCHLENS_API_URL ?? 'http://localhost:3000';
     this.baseUrl = rawUrl.trim().replace(/\/+$/, '') || 'http://localhost:3000';
+    const rawToken =
+      options.githubToken !== undefined ? options.githubToken : process.env.ARCHLENS_GITHUB_TOKEN;
+    const trimmedToken = rawToken?.trim();
+    this.githubToken = trimmedToken && trimmedToken.length > 0 ? trimmedToken : undefined;
     this.fetchFn = options.fetchFn ?? ((...args) => fetch(...args));
   }
 
@@ -97,6 +103,7 @@ export class ArchLensApiClient {
         headers: {
           Accept: 'application/json',
           ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(this.githubToken ? { 'X-GitHub-Token': this.githubToken } : {}),
           ...(init?.headers ?? {}),
         },
       });

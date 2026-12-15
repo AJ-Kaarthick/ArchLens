@@ -99,6 +99,20 @@ ArchLens includes a client-agnostic host execution subsystem that is **strictly 
   - Repositories requiring unsupported runtimes (Python, Go, Rust, Java, C++, Ruby, etc.) or unverified build pipelines are safely refused with structured refusal reasons (`unsupported_runtime`).
   - Third-party dependency installation (`npm install`, arbitrary package lifecycle scripts) is strictly forbidden in this phase.
 
+### 12. Session-Scoped Private Repository PAT Security (`v2.0.0`)
+
+When users unlock private GitHub repositories using a Personal Access Token (PAT):
+
+- **Tab-Scoped Client Storage Only:** Browser tokens are stored exclusively in `window.sessionStorage` (`archlens_session_github_pat`), never `localStorage`, URL query parameters, or PostgreSQL tables (`repositories`, `analyses`, `background_jobs`, `ai_explanations`).
+- **Per-Request Header Transport & Log Redaction:** Tokens travel strictly in the `X-GitHub-Token` HTTP header. Fastify's Pino redaction explicitly censors `req.headers["x-github-token"]` and `headers["x-github-token"]`, and `sanitizeErrorMessage` redacts `gh[pousr]_*` and `github_pat_*` patterns before logging or API error serialization.
+- **No Ambient Server Privilege Escalation:** Even if the backend configures a server-level `GITHUB_TOKEN` for higher public API rate limits, `GitHubService.getRepositoryMetadata` rejects any `private: true` repository unless an explicit caller-supplied `token` was provided.
+- **Download URL Host Guard:** During `getFileContent` `download_url` fallback, `Authorization` headers are forwarded solely to `raw.githubusercontent.com` and `api.github.com` hosts.
+- **Live Permission Gate & Cache Isolation:**
+  - `repositories.is_private` flags private repos on ingestion. Cached reads (`GET /latest`, `GET /latest-analysis`, `GET /landmark-content`, `GET /snapshots`, `GET /diff`, search/indexing, and AI insights/explain) run `assertRepositoryAccess`, verifying live read permission against GitHub with the caller's PAT (`403 PrivateRepositoryNotSupported` if missing, invalid, or revoked).
+  - `GET /api/repositories/recent` strictly filters `repositories.is_private = false`.
+  - `GET /api/jobs` excludes private repositories globally and requires matching `owner`, `repo`, and verified `X-GitHub-Token` read access before returning scoped private jobs.
+  - `GET /api/repositories/:owner/:repo/landmark-content` emits `Cache-Control: private, no-store` whenever `X-GitHub-Token` is sent or `repositories.is_private` is true (never `public, immutable`).
+
 ---
 
 ## Progressive Safety Roadmap
@@ -112,4 +126,5 @@ ArchLens includes a client-agnostic host execution subsystem that is **strictly 
 | **Phase 6 (Complete)**     | Client-agnostic sandboxed execution, zero host secret environment sanitization, process group SIGKILL on timeout, 64 KB output buffer limits, ephemeral workspace bounds, and isolated static preview CSP. |
 | **Phase 7 (Complete)**       | Versioned Drizzle migrations decoupled from API startup, in-memory category rate limiting, `TRUST_PROXY` client IP isolation, Pino secret redaction, `/health/*` probes, unprivileged Dockerfiles, and `ENABLE_UNSAFE_DEV_SANDBOX=false` default containment across all environments. |
 | **Post-v1 Hardening (Complete)** | Multi-provider failover (`OpenAICompatibleProvider` mock-HTTP verified) + `CircuitBreaker`, `404` `model_not_found` handling, `AI_DISABLED=true` / `'none'` factories, and commit-pinned `landmark-content` ref/excerpt/binary validation. |
-| **Deferred / Planned**       | Distributed task queues (Redis/BullMQ), multi-instance shared rate limiting, authentication, and kernel/microVM execution isolation. |
+| **v2.0.0 (Complete)** | Session-scoped `X-GitHub-Token` PAT isolation (`sessionStorage`-only, Pino redaction, live PAT access gate, `Cache-Control: private, no-store`, and `recent`/`jobs` isolation), commit-to-commit diffing, and persisted `background_jobs`. |
+| **Deferred / Planned**       | Distributed task queues (Redis/BullMQ), multi-instance shared rate limiting, multi-user authentication, and kernel/microVM execution isolation. |
