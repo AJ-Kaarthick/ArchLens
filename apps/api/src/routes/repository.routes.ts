@@ -1,6 +1,10 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { RepoInputSchema, parseGitHubRepo, type ApiError } from '@archlens/shared';
-import { repositoryService, RepositoryService } from '../services/repository.service.js';
+import {
+  repositoryService,
+  RepositoryService,
+  SnapshotNotFoundError,
+} from '../services/repository.service.js';
 import {
   GitHubRateLimitError,
   GitHubNotFoundError,
@@ -41,12 +45,25 @@ export function createRepositoryRoutes(
       async (request, reply) => {
         let owner: string;
         let repo: string;
+        let ref: string | undefined;
 
         try {
           const parsed = RepoInputSchema.parse(request.body);
           owner = parsed.owner;
           repo = parsed.repo;
+          if (parsed.ref !== undefined && parsed.ref.trim().length > 0) {
+            ref = validateGitRef(parsed.ref);
+          }
         } catch (err: unknown) {
+          if (err instanceof LandmarkValidationError) {
+            return reply.status(400).send({
+              error: 'ValidationError',
+              message: err.message,
+              isRateLimit: false,
+              suggestedAction: err.suggestedAction,
+            });
+          }
+
           const message =
             err && typeof err === 'object' && 'issues' in err && Array.isArray((err as any).issues)
               ? (err as any).issues[0]?.message
@@ -64,7 +81,7 @@ export function createRepositoryRoutes(
 
         const startTime = Date.now();
         try {
-          const result = await service.analyze(owner, repo);
+          const result = await service.analyze(owner, repo, ref ? { ref } : undefined);
           request.log.info(
             {
               event: 'analysis_completed',
@@ -338,6 +355,103 @@ export function createRepositoryRoutes(
         return reply.status(500).send({
           error: 'ContentFetchError',
           message: msg,
+          isRateLimit: false,
+          suggestedAction: null,
+        });
+      }
+    });
+
+    // 5. GET /api/repositories/:owner/:repo/snapshots
+    fastify.get('/api/repositories/:owner/:repo/snapshots', async (request, reply) => {
+      const { owner: rawOwner, repo: rawRepo } = request.params as {
+        owner: string;
+        repo: string;
+      };
+      const { limit: rawLimit } = request.query as { limit?: string };
+
+      try {
+        const { owner, repo } = validateOwnerRepo(rawOwner, rawRepo);
+        let limit = 20;
+        if (rawLimit !== undefined && rawLimit !== '') {
+          const parsedLimit = Number(rawLimit);
+          if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 50) {
+            throw new LandmarkValidationError(
+              "Query parameter 'limit' must be an integer between 1 and 50.",
+              'Provide a limit between 1 and 50.'
+            );
+          }
+          limit = parsedLimit;
+        }
+
+        const snapshots = await service.listSnapshots(owner, repo, limit);
+        return reply.status(200).send({ snapshots });
+      } catch (err: unknown) {
+        if (err instanceof LandmarkValidationError) {
+          return reply.status(400).send({
+            error: 'ValidationError',
+            message: err.message,
+            isRateLimit: false,
+            suggestedAction: err.suggestedAction,
+          });
+        }
+        if (err instanceof SnapshotNotFoundError) {
+          return reply.status(404).send({
+            error: 'NotFound',
+            message: err.message,
+            isRateLimit: false,
+            suggestedAction: err.suggestedAction,
+          });
+        }
+        fastify.log.error(err);
+        return reply.status(500).send({
+          error: 'ServerError',
+          message: 'Failed to retrieve repository analysis snapshots.',
+          isRateLimit: false,
+          suggestedAction: null,
+        });
+      }
+    });
+
+    // 6. GET /api/repositories/:owner/:repo/diff
+    fastify.get('/api/repositories/:owner/:repo/diff', async (request, reply) => {
+      const { owner: rawOwner, repo: rawRepo } = request.params as {
+        owner: string;
+        repo: string;
+      };
+      const { base, head } = request.query as { base?: string; head?: string };
+
+      try {
+        const { owner, repo } = validateOwnerRepo(rawOwner, rawRepo);
+        if (!base || !head || !base.trim() || !head.trim()) {
+          throw new LandmarkValidationError(
+            "Query parameters 'base' and 'head' commit SHAs are required.",
+            'Provide both ?base=<sha>&head=<sha> query parameters.'
+          );
+        }
+
+        const diff = await service.diffSnapshots(owner, repo, base.trim(), head.trim());
+        return reply.status(200).send(diff);
+      } catch (err: unknown) {
+        if (err instanceof LandmarkValidationError) {
+          return reply.status(400).send({
+            error: 'ValidationError',
+            message: err.message,
+            isRateLimit: false,
+            suggestedAction: err.suggestedAction,
+          });
+        }
+        if (err instanceof SnapshotNotFoundError) {
+          return reply.status(404).send({
+            error: 'NotFound',
+            message: err.message,
+            isRateLimit: false,
+            suggestedAction: err.suggestedAction,
+          });
+        }
+        fastify.log.error(err);
+        return reply.status(500).send({
+          error: 'ServerError',
+          message: 'Failed to compute architecture diff between snapshots.',
           isRateLimit: false,
           suggestedAction: null,
         });

@@ -38,6 +38,7 @@ export const RepoInputSchema = z
     url: z.string().min(1, 'Repository identifier is required').optional(),
     owner: z.string().min(1).optional(),
     repo: z.string().min(1).optional(),
+    ref: z.string().trim().min(1).max(200).optional(),
   })
   .superRefine((data, ctx) => {
     if (data.owner && data.repo) {
@@ -53,12 +54,15 @@ export const RepoInputSchema = z
         "Invalid GitHub repository URL or format. Use 'owner/repo' or 'https://github.com/owner/repo'",
     });
   })
-  .transform((data) => {
-    if (data.owner && data.repo) {
-      return { owner: data.owner, repo: data.repo };
-    }
-    const parsed = parseGitHubRepo(data.url!)!;
-    return { owner: parsed.owner, repo: parsed.repo };
+  .transform((data): { owner: string; repo: string; ref?: string } => {
+    const base =
+      data.owner && data.repo
+        ? { owner: data.owner, repo: data.repo }
+        : (() => {
+            const parsed = parseGitHubRepo(data.url!)!;
+            return { owner: parsed.owner, repo: parsed.repo };
+          })();
+    return data.ref ? { ...base, ref: data.ref } : base;
   });
 
 export type RepoInput = z.infer<typeof RepoInputSchema>;
@@ -300,3 +304,102 @@ export const RecentRepositorySchema = z.object({
 });
 
 export type RecentRepository = z.infer<typeof RecentRepositorySchema>;
+
+export const AnalysisSnapshotSummarySchema = z.object({
+  id: z.number().int().positive(),
+  commitSha: z.string(),
+  analyzedAt: z.string(),
+  totalFiles: z.number().int().nonnegative(),
+  totalBytes: z.number().int().nonnegative(),
+  primaryLanguage: z.string().nullable(),
+  techStackCount: z.number().int().nonnegative(),
+  hasImportGraph: z.boolean(),
+});
+
+export type AnalysisSnapshotSummary = z.infer<typeof AnalysisSnapshotSummarySchema>;
+
+export const TechStackVersionChangeSchema = z.object({
+  name: z.string(),
+  category: z.string(),
+  fromVersion: z.string().nullable(),
+  toVersion: z.string().nullable(),
+});
+
+export type TechStackVersionChange = z.infer<typeof TechStackVersionChangeSchema>;
+
+export const HotspotDeltaSchema = z.object({
+  path: z.string(),
+  ecosystem: EcosystemIdSchema,
+  baseInbound: z.number().int().nonnegative(),
+  headInbound: z.number().int().nonnegative(),
+  inboundDelta: z.number().int(),
+  baseOutbound: z.number().int().nonnegative(),
+  headOutbound: z.number().int().nonnegative(),
+  outboundDelta: z.number().int(),
+});
+
+export type HotspotDelta = z.infer<typeof HotspotDeltaSchema>;
+
+export const LanguageDeltaSchema = z.object({
+  language: z.string(),
+  baseFiles: z.number().int().nonnegative(),
+  headFiles: z.number().int().nonnegative(),
+  fileDelta: z.number().int(),
+  baseBytes: z.number().int().nonnegative(),
+  headBytes: z.number().int().nonnegative(),
+  byteDelta: z.number().int(),
+});
+
+export type LanguageDelta = z.infer<typeof LanguageDeltaSchema>;
+
+export const ArchitectureDiffSchema = z.object({
+  repository: z.object({
+    owner: z.string(),
+    name: z.string(),
+  }),
+  base: z.object({
+    commitSha: z.string(),
+    analyzedAt: z.string(),
+  }),
+  head: z.object({
+    commitSha: z.string(),
+    analyzedAt: z.string(),
+  }),
+  isSameCommit: z.boolean(),
+  techStack: z.object({
+    added: z.array(TechStackDetectionSchema),
+    removed: z.array(TechStackDetectionSchema),
+    versionChanged: z.array(TechStackVersionChangeSchema),
+  }),
+  architecture: z.object({
+    workspacesAdded: z.array(z.string()),
+    workspacesRemoved: z.array(z.string()),
+    patternsAdded: z.array(z.string()),
+    patternsRemoved: z.array(z.string()),
+    entrypointsAdded: z.array(z.string()),
+    entrypointsRemoved: z.array(z.string()),
+    landmarksAdded: z.array(z.string()),
+    landmarksRemoved: z.array(z.string()),
+    importGraph: z.object({
+      available: z.boolean(),
+      edgeCountDelta: z.number().int(),
+      addedEdges: z.array(ModuleImportEdgeSchema),
+      removedEdges: z.array(ModuleImportEdgeSchema),
+      hotspotDeltas: z.array(HotspotDeltaSchema),
+    }),
+  }),
+  metrics: z.object({
+    totalFilesDelta: z.number().int(),
+    totalBytesDelta: z.number().int(),
+    languageDeltas: z.array(LanguageDeltaSchema),
+  }),
+  files: z.object({
+    addedCount: z.number().int().nonnegative(),
+    removedCount: z.number().int().nonnegative(),
+    addedSample: z.array(z.string()),
+    removedSample: z.array(z.string()),
+    truncated: z.boolean(),
+  }),
+});
+
+export type ArchitectureDiff = z.infer<typeof ArchitectureDiffSchema>;

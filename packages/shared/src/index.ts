@@ -7,6 +7,7 @@ export * from './contracts/execution.js';
 export * from './contracts/system.js';
 export * from './architecture/graph.js';
 export * from './architecture/onboarding-brief.js';
+export * from './architecture/diff.js';
 
 // Legacy placeholder interface maintained for backwards compatibility
 export interface RepositoryOverview {

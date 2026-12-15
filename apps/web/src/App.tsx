@@ -13,6 +13,7 @@ import {
 import { RepoHeader } from './components/RepoHeader.tsx';
 import { ArchitectureView } from './components/ArchitectureView.tsx';
 import { ArchitectureMapView } from './components/ArchitectureMapView.tsx';
+import { DiffView } from './components/DiffView.tsx';
 import { TechStackView } from './components/TechStackView.tsx';
 import { MetricsView } from './components/MetricsView.tsx';
 import { FileTreeExplorer } from './components/FileTreeExplorer.tsx';
@@ -54,6 +55,7 @@ import {
   ArrowRight,
   RefreshCw,
   Terminal,
+  GitCompare,
 } from 'lucide-react';
 import { Button } from './components/ui/Button.tsx';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from './components/ui/Card.tsx';
@@ -319,7 +321,7 @@ export function App() {
 
   const handleFetchLandmark = async (
     target: string | LandmarkSelection,
-    options?: { mode?: 'excerpt' | 'full'; startLine?: number }
+    options?: { mode?: 'excerpt' | 'full'; startLine?: number; ref?: string }
   ) => {
     if (!analysis) return;
 
@@ -335,10 +337,11 @@ export function App() {
         ? computeExcerptStartLine(selection.highlightStartLine, selection.highlightEndLine)
         : 1);
 
+    const resolvedRef = options?.ref ?? analysis.commitSha;
     const repoFullName = `${analysis.repository.owner}/${analysis.repository.name}`;
     landmarkCacheRef.current.syncScope(repoFullName, analysis.commitSha);
     const cacheKey = LandmarkSessionCache.buildKey(
-      analysis.commitSha,
+      resolvedRef,
       selection.path,
       mode,
       startLine
@@ -360,8 +363,8 @@ export function App() {
         mode,
         startLine: String(startLine),
       });
-      if (analysis.commitSha) {
-        params.set('ref', analysis.commitSha);
+      if (resolvedRef) {
+        params.set('ref', resolvedRef);
       }
 
       const res = await fetch(
@@ -910,6 +913,22 @@ export function App() {
 
               <button
                 role="tab"
+                id="tab-diff"
+                aria-selected={activeTab === 'diff'}
+                aria-controls="panel-diff"
+                onClick={() => handleTabChange('diff')}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  activeTab === 'diff'
+                    ? 'bg-blue-600 text-white shadow-sm shadow-blue-900/30'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                }`}
+              >
+                <GitCompare size={14} className={activeTab === 'diff' ? 'text-white' : 'text-indigo-400'} />
+                Commit Diff
+              </button>
+
+              <button
+                role="tab"
                 id="tab-ai"
                 aria-selected={activeTab === 'ai'}
                 aria-controls="panel-ai"
@@ -1029,6 +1048,21 @@ export function App() {
                   <ArchitectureMapView
                     analysis={analysis}
                     onSelectLandmark={handleSelectLandmarkInfo}
+                  />
+                </div>
+              )}
+
+              {activeTab === 'diff' && (
+                <div role="tabpanel" id="panel-diff" aria-labelledby="tab-diff" tabIndex={0}>
+                  <DiffView
+                    repository={analysis.repository}
+                    currentCommitSha={analysis.commitSha}
+                    onSelectFile={(path, ref) =>
+                      handleFetchLandmark(
+                        { path, name: path.split('/').pop() || path },
+                        ref ? { ref } : undefined
+                      )
+                    }
                   />
                 </div>
               )}

@@ -98,7 +98,7 @@ async function setupMcpPair(fetchFn: typeof fetch) {
 }
 
 describe('ArchLens MCP Server', () => {
-  it('registers all 9 deterministic tools', async () => {
+  it('registers all 10 deterministic tools', async () => {
     const fetchMock = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>();
     const { mcpClient, close } = await setupMcpPair(fetchMock);
 
@@ -107,6 +107,7 @@ describe('ArchLens MCP Server', () => {
       const names = tools.map((t) => t.name).sort();
       expect(names).toEqual([
         'analyze_repository',
+        'diff_architecture',
         'generate_onboarding_brief',
         'get_architecture_map',
         'get_capabilities',
@@ -412,6 +413,100 @@ describe('ArchLens MCP Server', () => {
       expect(text).toContain('Unable to reach ArchLens API');
     } finally {
       await closeDown();
+    }
+  });
+
+  it('supports ref on analyze_repository, diff_architecture tool, and listSnapshots/listJobs client methods', async () => {
+    const analysis = makeAnalysis();
+    const mockDiff = {
+      repository: { owner: 'acme', name: 'platform' },
+      base: { commitSha: 'a'.repeat(40), analyzedAt: '2026-01-01T00:00:00Z' },
+      head: { commitSha: 'b'.repeat(40), analyzedAt: '2026-01-02T00:00:00Z' },
+      isSameCommit: false,
+      techStack: { added: [], removed: [], versionChanged: [] },
+      architecture: {
+        workspacesAdded: ['packages/mcp'],
+        workspacesRemoved: [],
+        patternsAdded: [],
+        patternsRemoved: [],
+        entrypointsAdded: [],
+        entrypointsRemoved: [],
+        landmarksAdded: [],
+        landmarksRemoved: [],
+        importGraph: {
+          available: true,
+          edgeCountDelta: 3,
+          addedEdges: [],
+          removedEdges: [],
+          hotspotDeltas: [],
+        },
+      },
+      metrics: { totalFilesDelta: 5, totalBytesDelta: 1024, languageDeltas: [] },
+      files: {
+        addedCount: 5,
+        removedCount: 0,
+        addedSample: ['packages/mcp/src/index.ts'],
+        removedSample: [],
+        truncated: false,
+      },
+    };
+
+    const fetchMock = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>(async (input, init) => {
+      const url = String(input);
+      if (url === 'http://localhost:3000/api/analyze' && init?.method === 'POST') {
+        expect(JSON.parse(String(init.body))).toEqual({ owner: 'acme', repo: 'platform', ref: 'v1.2.0' });
+        return jsonResponse(analysis);
+      }
+      if (url === 'http://localhost:3000/api/repositories/acme/platform/diff?base=aaaaaaa&head=bbbbbbb') {
+        return jsonResponse(mockDiff);
+      }
+      if (url === 'http://localhost:3000/api/repositories/acme/platform/snapshots?limit=5') {
+        return jsonResponse({
+          snapshots: [
+            {
+              id: 1,
+              commitSha: 'b'.repeat(40),
+              analyzedAt: '2026-01-02T00:00:00Z',
+              totalFiles: 25,
+              totalBytes: 50000,
+              primaryLanguage: 'TypeScript',
+              techStackCount: 2,
+              hasImportGraph: true,
+            },
+          ],
+        });
+      }
+      if (url === 'http://localhost:3000/api/jobs?owner=acme&repo=platform&limit=5') {
+        return jsonResponse({ jobs: [] });
+      }
+      return jsonResponse({ error: 'NotFound', message: 'Unexpected URL' }, 404);
+    });
+
+    const { apiClient, mcpClient, close } = await setupMcpPair(fetchMock);
+
+    try {
+      const analyzeRes = await mcpClient.callTool({
+        name: 'analyze_repository',
+        arguments: { owner: 'acme', repo: 'platform', ref: 'v1.2.0' },
+      });
+      expect(analyzeRes.isError).toBeFalsy();
+
+      const diffRes = await mcpClient.callTool({
+        name: 'diff_architecture',
+        arguments: { owner: 'acme', repo: 'platform', base: 'aaaaaaa', head: 'bbbbbbb' },
+      });
+      expect(diffRes.isError).toBeFalsy();
+      const diffText = (diffRes.content as Array<{ text: string }>)[0].text;
+      expect(diffText).toContain('aaaaaaa -> bbbbbbb');
+      expect(diffText).toContain('packages/mcp');
+
+      const snapshots = await apiClient.listSnapshots('acme', 'platform', 5);
+      expect(snapshots).toHaveLength(1);
+
+      const jobs = await apiClient.listJobs({ owner: 'acme', repo: 'platform', limit: 5 });
+      expect(jobs).toEqual([]);
+    } finally {
+      await close();
     }
   });
 });

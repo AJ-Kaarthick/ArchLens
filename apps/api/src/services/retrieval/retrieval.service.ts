@@ -16,6 +16,10 @@ import { eq, and } from 'drizzle-orm';
 import { GitHubService } from '../github.service.js';
 import { RepositoryService } from '../repository.service.js';
 import { sanitizeErrorMessage } from '../ai/sanitize-error.js';
+import {
+  postgresBackgroundJobStore,
+  type BackgroundJobStore,
+} from '../jobs/background-job.service.js';
 
 export class RepositoryNotAnalyzedError extends Error {
   constructor(message = 'Repository has not been analyzed yet.') {
@@ -117,17 +121,29 @@ export class RetrievalService {
   private activeIndexingCount = 0;
   private indexingQueue: Array<() => void> = [];
   private indexStatuses = new Map<string, IndexStatusResponse>();
+  private jobStore?: BackgroundJobStore;
 
   constructor(
     embeddingProvider?: IEmbeddingProvider,
     chunker?: CodeChunker,
     githubService?: GitHubService,
-    repoService?: RepositoryService
+    repoService?: RepositoryService,
+    jobStore: BackgroundJobStore = postgresBackgroundJobStore
   ) {
     this.embeddingProvider = embeddingProvider || EmbeddingProviderFactory.create();
     this.chunker = chunker || new CodeChunker();
     this.githubService = githubService || new GitHubService();
     this.repoService = repoService || new RepositoryService(this.githubService);
+    this.jobStore = jobStore;
+  }
+
+  private getSemanticJobKey(
+    owner: string,
+    repo: string,
+    commitSha: string | null | undefined,
+    analysisId: number
+  ): string {
+    return `semantic_index:${owner.toLowerCase()}/${repo.toLowerCase()}:${commitSha || analysisId}`;
   }
 
   /**
@@ -459,32 +475,77 @@ export class RetrievalService {
     };
     this.indexStatuses.set(key, indexingStatus);
 
-    this.runBackgroundIndexing(owner, repo, record.analysisId, options);
+    const jobKey = this.getSemanticJobKey(
+      owner,
+      repo,
+      record.analysis.commitSha,
+      record.analysisId
+    );
+    await this.jobStore?.enqueueJob({
+      jobType: 'semantic_index',
+      jobKey,
+      repositoryId: record.repositoryId,
+      commitSha: record.analysis.commitSha,
+      metadata: {
+        analysisId: record.analysisId,
+        force: Boolean(options?.force),
+      },
+    });
+
+    this.runBackgroundIndexing(
+      owner,
+      repo,
+      record.repositoryId,
+      record.analysisId,
+      record.analysis.commitSha,
+      options
+    );
     return indexingStatus;
   }
 
   private runBackgroundIndexing(
     owner: string,
     repo: string,
+    repositoryId: number,
     analysisId: number,
+    commitSha: string | null,
     options?: { force?: boolean }
   ): void {
     const key = `${owner.toLowerCase()}/${repo.toLowerCase()}`;
+    const jobKey = this.getSemanticJobKey(owner, repo, commitSha, analysisId);
 
     const execute = async () => {
       try {
+        await this.jobStore?.markRunning({
+          jobType: 'semantic_index',
+          jobKey,
+          repositoryId,
+          commitSha,
+          metadata: {
+            analysisId,
+            force: Boolean(options?.force),
+          },
+        });
         const result = await this.indexAnalysis(owner, repo, analysisId, options);
         this.indexStatuses.set(key, {
           status: 'ready',
           indexedChunks: result.indexedChunks,
           updatedAt: new Date().toISOString(),
         });
+        await this.jobStore?.markCompleted(jobKey, {
+          analysisId,
+          indexedChunks: result.indexedChunks,
+        });
       } catch (err: unknown) {
+        const sanitizedErr = sanitizeErrorMessage(err);
         this.indexStatuses.set(key, {
           status: 'failed',
           indexedChunks: 0,
-          error: sanitizeErrorMessage(err),
+          error: sanitizedErr,
           updatedAt: new Date().toISOString(),
+        });
+        await this.jobStore?.markFailed(jobKey, sanitizedErr, {
+          analysisId,
         });
         console.error(
           `[RetrievalService] Background indexing failed for ${owner}/${repo}: ${
@@ -559,6 +620,31 @@ export class RetrievalService {
 
     if (memoryStatus && memoryStatus.status === 'failed') {
       return memoryStatus;
+    }
+
+    const jobKey = this.getSemanticJobKey(
+      owner,
+      repo,
+      record.analysis.commitSha,
+      record.analysisId
+    );
+    const persistedJob = await this.jobStore?.getLatestJobByKey(jobKey);
+    if (
+      persistedJob &&
+      (persistedJob.status === 'failed' || persistedJob.status === 'interrupted')
+    ) {
+      const persistedFailedStatus: IndexStatusResponse = {
+        status: 'failed',
+        indexedChunks: totalChunks,
+        error:
+          persistedJob.error ||
+          (persistedJob.status === 'interrupted'
+            ? 'Semantic indexing was interrupted by server restart or process termination.'
+            : 'Semantic indexing failed.'),
+        updatedAt: persistedJob.updatedAt,
+      };
+      this.indexStatuses.set(key, persistedFailedStatus);
+      return persistedFailedStatus;
     }
 
     const notIndexedStatus: IndexStatusResponse = {

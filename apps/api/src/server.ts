@@ -20,6 +20,11 @@ import { ExecutionService } from './services/sandbox/execution.service.js';
 import { WorkspaceManager, workspaceManager } from './services/sandbox/workspace-manager.js';
 import { ProcessSandboxRunner, processSandboxRunner } from './services/sandbox/process-runner.js';
 import { createCapabilitiesRoutes } from './routes/capabilities.routes.js';
+import { createJobsRoutes } from './routes/jobs.routes.js';
+import {
+  postgresBackgroundJobStore,
+  type BackgroundJobStore,
+} from './services/jobs/background-job.service.js';
 import {
   getRateLimitConfig,
   rateLimitErrorResponseBuilder,
@@ -145,6 +150,7 @@ export interface BuildAppOptions {
   checkDb?: () => Promise<boolean>;
   trustProxy?: FastifyServerOptions['trustProxy'];
   enableUnsafeDevSandbox?: boolean;
+  jobStore?: BackgroundJobStore;
 }
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
@@ -203,6 +209,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   app.register(createAiRoutes(options.aiService, rateLimitCfg));
   app.register(createSearchRoutes(options.retrievalService, rateLimitCfg));
   app.register(createCapabilitiesRoutes({ enableUnsafeDevSandbox: options.enableUnsafeDevSandbox }));
+  app.register(createJobsRoutes(options.jobStore, rateLimitCfg));
 
   // Gating of execution and preview routes (disabled by default in all environments)
   const isSandboxActive =
@@ -339,6 +346,16 @@ const start = async () => {
       }
     } catch (recoverErr) {
       app.log.warn({ err: recoverErr }, 'Failed to recover stale pending explanation jobs');
+    }
+
+    // Recover interrupted background jobs tracked in background_jobs
+    try {
+      const recoveredJobsCount = await postgresBackgroundJobStore.recoverInterruptedJobs();
+      if (recoveredJobsCount > 0) {
+        app.log.info({ recoveredCount: recoveredJobsCount }, 'Recovered interrupted background jobs');
+      }
+    } catch (recoverJobsErr) {
+      app.log.warn({ err: recoverJobsErr }, 'Failed to recover interrupted background jobs');
     }
 
     registerShutdownHandlers(app);
