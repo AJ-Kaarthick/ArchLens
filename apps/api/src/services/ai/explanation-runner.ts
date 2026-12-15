@@ -8,6 +8,10 @@ import {
 } from './provider.interface.js';
 import type { AIService } from './ai.service.js';
 import { sanitizeErrorMessage } from './sanitize-error.js';
+import {
+  postgresBackgroundJobStore,
+  type BackgroundJobStore,
+} from '../jobs/background-job.service.js';
 
 export function calculateBackoffMs(attemptCount: number): number {
   if (attemptCount <= 1) return 60_000;       // 1 min
@@ -35,13 +39,31 @@ export class ExplanationRunner {
   private concurrencyLimit: number;
   private jobTimeoutMs: number;
   private aiService: AIService | null = null;
+  private jobStore?: BackgroundJobStore;
 
-  constructor(concurrencyLimit = 2, aiService?: AIService, jobTimeoutMs = 18_000) {
+  constructor(
+    concurrencyLimit = 2,
+    aiService?: AIService,
+    jobTimeoutMs = 18_000,
+    jobStore?: BackgroundJobStore
+  ) {
     this.concurrencyLimit = concurrencyLimit;
     this.jobTimeoutMs = jobTimeoutMs;
+    this.jobStore = jobStore;
     if (aiService) {
       this.aiService = aiService;
     }
+  }
+
+  setJobStore(jobStore: BackgroundJobStore): void {
+    this.jobStore = jobStore;
+  }
+
+  getBackgroundJobKey(
+    job: Pick<ExplanationJob, 'owner' | 'repo' | 'commitSha' | 'topic' | 'target'>
+  ): string {
+    const base = `ai_explanation:${job.owner.toLowerCase()}/${job.repo.toLowerCase()}:${job.commitSha}:${job.topic}`;
+    return job.target ? `${base}:${job.target}` : base;
   }
 
   setAiService(service: AIService): void {
@@ -81,6 +103,17 @@ export class ExplanationRunner {
     };
 
     this.queue.push(fullJob);
+    void this.jobStore?.enqueueJob({
+      jobType: 'ai_explanation',
+      jobKey: this.getBackgroundJobKey(fullJob),
+      repositoryId: fullJob.repoId,
+      commitSha: fullJob.commitSha,
+      metadata: {
+        topic: fullJob.topic,
+        target: fullJob.target,
+        promptVersion: fullJob.promptVersion,
+      },
+    });
     this.processNext();
     return true;
   }
@@ -94,10 +127,23 @@ export class ExplanationRunner {
     if (!job) return;
 
     this.activeJobs.set(job.key, job);
+    const bgJobKey = this.getBackgroundJobKey(job);
 
     (async () => {
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
       let isTimedOut = false;
+
+      const markRunningPromise = this.jobStore?.markRunning({
+        jobType: 'ai_explanation',
+        jobKey: bgJobKey,
+        repositoryId: job.repoId,
+        commitSha: job.commitSha,
+        metadata: {
+          topic: job.topic,
+          target: job.target,
+          promptVersion: job.promptVersion,
+        },
+      });
 
       try {
         if (!this.aiService) {
@@ -152,6 +198,14 @@ export class ExplanationRunner {
               eq(aiExplanations.promptVersion, job.promptVersion)
             )
           );
+
+        await markRunningPromise;
+        await this.jobStore?.markCompleted(bgJobKey, {
+          topic: job.topic,
+          target: job.target,
+          provider: result.provider,
+          model: result.model,
+        });
       } catch (err: unknown) {
         const isAborted =
           job.abortController.signal.aborted ||
@@ -235,6 +289,18 @@ export class ExplanationRunner {
               eq(aiExplanations.promptVersion, job.promptVersion)
             )
           );
+
+        await markRunningPromise;
+        await this.jobStore?.markFailed(
+          bgJobKey,
+          err instanceof Error ? err.message : String(err),
+          {
+            topic: job.topic,
+            target: job.target,
+            category,
+            attemptCount,
+          }
+        );
       } finally {
         if (timeoutId) {
           clearTimeout(timeoutId);
@@ -301,4 +367,9 @@ export class ExplanationRunner {
   }
 }
 
-export const explanationRunner = new ExplanationRunner();
+export const explanationRunner = new ExplanationRunner(
+  2,
+  undefined,
+  18_000,
+  postgresBackgroundJobStore
+);

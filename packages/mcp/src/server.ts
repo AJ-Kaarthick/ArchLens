@@ -49,15 +49,20 @@ export function createArchLensMcpServer(client: ArchLensApiClient): McpServer {
     'analyze_repository',
     {
       description:
-        'Ingests and deterministically analyzes a public GitHub repository by URL or owner/repo, returning tech stack, architecture landmarks, reading guidance, metrics, and file tree.',
+        'Ingests and deterministically analyzes a public GitHub repository by URL or owner/repo (optionally targeting a specific branch, tag, or commit SHA via ref), returning tech stack, architecture landmarks, reading guidance, metrics, and file tree.',
       inputSchema: {
         url: z.string().min(1).optional().describe('GitHub repository URL or owner/repo string.'),
         owner: z.string().min(1).optional().describe('GitHub repository owner.'),
         repo: z.string().min(1).optional().describe('GitHub repository name.'),
+        ref: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Optional git branch, tag, or commit SHA to analyze instead of HEAD.'),
       },
       annotations: { title: 'Analyze GitHub Repository' },
     },
-    async ({ url, owner, repo }) => {
+    async ({ url, owner, repo, ref }) => {
       try {
         if (!url && !(owner && repo)) {
           return {
@@ -71,7 +76,7 @@ export function createArchLensMcpServer(client: ArchLensApiClient): McpServer {
           };
         }
 
-        const analysis = await client.analyzeRepository({ url, owner, repo });
+        const analysis = await client.analyzeRepository({ url, owner, repo, ref });
         const summary = [
           `Analyzed ${analysis.repository.owner}/${analysis.repository.name} (commit ${
             analysis.commitSha ?? 'unknown'
@@ -329,6 +334,36 @@ export function createArchLensMcpServer(client: ArchLensApiClient): McpServer {
             2
           )
         );
+      } catch (err: unknown) {
+        return formatToolError(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    'diff_architecture',
+    {
+      description:
+        'Computes a deterministic commit-to-commit architectural diff between two stored snapshots (full 40-char SHAs or unique >=7-char prefixes) including tech stack, workspaces, patterns, hotspots, metrics, and file sample deltas.',
+      inputSchema: {
+        owner: z.string().min(1).describe('GitHub repository owner.'),
+        repo: z.string().min(1).describe('GitHub repository name.'),
+        base: z.string().min(7).describe('Base commit SHA or >=7-char unique prefix.'),
+        head: z.string().min(7).describe('Head commit SHA or >=7-char unique prefix.'),
+      },
+      annotations: { title: 'Diff Repository Architecture Snapshots', readOnlyHint: true },
+    },
+    async ({ owner, repo, base, head }) => {
+      try {
+        const diff = await client.diffArchitecture(owner, repo, base, head);
+        const summary = [
+          `Architecture diff for ${diff.repository.owner}/${diff.repository.name}: ${diff.base.commitSha.slice(0, 7)} -> ${diff.head.commitSha.slice(0, 7)}`,
+          `Files delta: ${diff.metrics.totalFilesDelta >= 0 ? '+' : ''}${diff.metrics.totalFilesDelta} (+${diff.files.addedCount} / -${diff.files.removedCount})`,
+          `Tech stack: +${diff.techStack.added.length} added, -${diff.techStack.removed.length} removed, ${diff.techStack.versionChanged.length} version changed`,
+          '',
+          JSON.stringify(diff, null, 2),
+        ].join('\n');
+        return textResult(summary);
       } catch (err: unknown) {
         return formatToolError(err);
       }

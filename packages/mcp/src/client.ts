@@ -1,6 +1,11 @@
 import type {
   AnalysisResult,
+  AnalysisSnapshotSummary,
   ApiError,
+  ArchitectureDiff,
+  BackgroundJob,
+  BackgroundJobStatus,
+  BackgroundJobType,
   FileCategory,
   LandmarkContent,
   RecentRepository,
@@ -18,6 +23,15 @@ export interface AnalyzeRepositoryRequest {
   url?: string;
   owner?: string;
   repo?: string;
+  ref?: string;
+}
+
+export interface ListJobsQuery {
+  owner?: string;
+  repo?: string;
+  jobType?: BackgroundJobType;
+  status?: BackgroundJobStatus;
+  limit?: number;
 }
 
 export interface LandmarkContentQuery {
@@ -182,5 +196,46 @@ export class ArchLensApiClient {
 
   async getCapabilities(): Promise<ServerCapabilities> {
     return this.requestJson<ServerCapabilities>('/api/capabilities');
+  }
+
+  async listSnapshots(
+    owner: string,
+    repo: string,
+    limit?: number
+  ): Promise<AnalysisSnapshotSummary[]> {
+    const qs = limit !== undefined ? `?limit=${encodeURIComponent(String(limit))}` : '';
+    const data = await this.requestJson<{ snapshots: AnalysisSnapshotSummary[] }>(
+      `/api/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/snapshots${qs}`
+    );
+    return data.snapshots ?? [];
+  }
+
+  async diffArchitecture(
+    owner: string,
+    repo: string,
+    base: string,
+    head: string
+  ): Promise<ArchitectureDiff> {
+    const params = new URLSearchParams({ base, head });
+    return this.requestJson<ArchitectureDiff>(
+      `/api/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(
+        repo
+      )}/diff?${params.toString()}`
+    );
+  }
+
+  async listJobs(query: ListJobsQuery = {}): Promise<BackgroundJob[]> {
+    const params = new URLSearchParams();
+    if (query.owner) params.set('owner', query.owner);
+    if (query.repo) params.set('repo', query.repo);
+    if (query.jobType) params.set('jobType', query.jobType);
+    if (query.status) params.set('status', query.status);
+    if (query.limit !== undefined) params.set('limit', String(query.limit));
+
+    const qs = params.toString();
+    const data = await this.requestJson<{ jobs: BackgroundJob[] }>(
+      `/api/jobs${qs ? `?${qs}` : ''}`
+    );
+    return data.jobs ?? [];
   }
 }

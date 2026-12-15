@@ -159,6 +159,33 @@ export const repositoryExecutions = pgTable(
   })
 );
 
+export const backgroundJobs = pgTable(
+  'background_jobs',
+  {
+    id: serial('id').primaryKey(),
+    jobType: text('job_type').notNull(),
+    jobKey: text('job_key').notNull(),
+    repositoryId: integer('repository_id')
+      .notNull()
+      .references(() => repositories.id, { onDelete: 'cascade' }),
+    commitSha: text('commit_sha'),
+    status: text('status').notNull(),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>(),
+    error: text('error'),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    jobKeyIdx: index('background_jobs_job_key_idx').on(table.jobKey),
+    repoTypeUpdatedIdx: index('background_jobs_repo_type_updated_idx').on(
+      table.repositoryId,
+      table.jobType,
+      table.updatedAt
+    ),
+  })
+);
+
 export type RepositoryRecord = typeof repositories.$inferSelect;
 export type InsertRepositoryRecord = typeof repositories.$inferInsert;
 export type AnalysisRecord = typeof analyses.$inferSelect;
@@ -169,3 +196,5 @@ export type CodeChunkRecord = typeof codeChunks.$inferSelect;
 export type InsertCodeChunkRecord = typeof codeChunks.$inferInsert;
 export type RepositoryExecutionRecord = typeof repositoryExecutions.$inferSelect;
 export type InsertRepositoryExecutionRecord = typeof repositoryExecutions.$inferInsert;
+export type BackgroundJobRecord = typeof backgroundJobs.$inferSelect;
+export type InsertBackgroundJobRecord = typeof backgroundJobs.$inferInsert;

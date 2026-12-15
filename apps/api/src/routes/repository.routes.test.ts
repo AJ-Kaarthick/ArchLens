@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { buildApp } from '../server.js';
-import { RepositoryService } from '../services/repository.service.js';
+import {
+  RepositoryService,
+  SnapshotNotFoundError,
+} from '../services/repository.service.js';
+import { LandmarkValidationError } from '../services/landmark-content.js';
 import {
   GitHubRateLimitError,
   GitHubPrivateRepositoryError,
@@ -460,5 +464,149 @@ describe('Repository Fastify Routes', () => {
     });
     expect(unpinnedRes.statusCode).toBe(200);
     expect(unpinnedRes.headers['cache-control']).toBe('no-cache');
+  });
+
+  it('passes validated ref to analyze() on POST /api/analyze and rejects invalid ref', async () => {
+    const mockService = {
+      analyze: vi.fn().mockResolvedValue(mockAnalysis),
+      getLatestAnalysis: vi.fn(),
+    } as unknown as RepositoryService;
+
+    const app = buildApp({ logger: false, repositoryService: mockService });
+
+    const okRes = await app.inject({
+      method: 'POST',
+      url: '/api/analyze',
+      payload: { url: 'https://github.com/mock-owner/mock-repo', ref: 'v1.2.0' },
+    });
+    expect(okRes.statusCode).toBe(200);
+    expect(mockService.analyze).toHaveBeenCalledWith('mock-owner', 'mock-repo', {
+      ref: 'v1.2.0',
+    });
+
+    const badRefRes = await app.inject({
+      method: 'POST',
+      url: '/api/analyze',
+      payload: { url: 'https://github.com/mock-owner/mock-repo', ref: 'bad..ref' },
+    });
+    expect(badRefRes.statusCode).toBe(400);
+    expect(JSON.parse(badRefRes.body).error).toBe('ValidationError');
+  });
+
+  it('lists stored snapshots on GET /api/repositories/:owner/:repo/snapshots and handles 400/404', async () => {
+    const mockService = {
+      listSnapshots: vi
+        .fn()
+        .mockResolvedValueOnce([
+          {
+            id: 10,
+            commitSha: '1111111111111111111111111111111111111111',
+            analyzedAt: '2026-10-01T00:00:00.000Z',
+            totalFiles: 50,
+            totalBytes: 12000,
+            primaryLanguage: 'TypeScript',
+            techStackCount: 3,
+            hasImportGraph: true,
+          },
+        ])
+        .mockRejectedValueOnce(new SnapshotNotFoundError('Repo not analyzed')),
+    } as unknown as RepositoryService;
+
+    const app = buildApp({ logger: false, repositoryService: mockService });
+
+    const okRes = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/mock-owner/mock-repo/snapshots?limit=10',
+    });
+    expect(okRes.statusCode).toBe(200);
+    expect(JSON.parse(okRes.body).snapshots).toHaveLength(1);
+    expect(mockService.listSnapshots).toHaveBeenCalledWith('mock-owner', 'mock-repo', 10);
+
+    const badLimitRes = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/mock-owner/mock-repo/snapshots?limit=99',
+    });
+    expect(badLimitRes.statusCode).toBe(400);
+    expect(JSON.parse(badLimitRes.body).error).toBe('ValidationError');
+
+    const notFoundRes = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/unknown/repo/snapshots',
+    });
+    expect(notFoundRes.statusCode).toBe(404);
+    expect(JSON.parse(notFoundRes.body).error).toBe('NotFound');
+  });
+
+  it('computes commit-to-commit diff on GET /api/repositories/:owner/:repo/diff and handles 400/404', async () => {
+    const mockDiff = {
+      repository: { owner: 'mock-owner', name: 'mock-repo' },
+      base: { commitSha: 'aaaaaaa111111111111111111111111111111111', analyzedAt: '2026-10-01T00:00:00.000Z' },
+      head: { commitSha: 'bbbbbbb222222222222222222222222222222222', analyzedAt: '2026-10-02T00:00:00.000Z' },
+      isSameCommit: false,
+      techStack: { added: [], removed: [], versionChanged: [] },
+      architecture: {
+        workspacesAdded: [],
+        workspacesRemoved: [],
+        patternsAdded: [],
+        patternsRemoved: [],
+        entrypointsAdded: [],
+        entrypointsRemoved: [],
+        landmarksAdded: [],
+        landmarksRemoved: [],
+        importGraph: {
+          available: false,
+          edgeCountDelta: 0,
+          addedEdges: [],
+          removedEdges: [],
+          hotspotDeltas: [],
+        },
+      },
+      metrics: { totalFilesDelta: 3, totalBytesDelta: 500, languageDeltas: [] },
+      files: {
+        addedCount: 3,
+        removedCount: 0,
+        addedSample: ['src/new.ts'],
+        removedSample: [],
+        truncated: false,
+      },
+    };
+
+    const mockService = {
+      diffSnapshots: vi
+        .fn()
+        .mockResolvedValueOnce(mockDiff)
+        .mockRejectedValueOnce(new LandmarkValidationError('Ambiguous prefix'))
+        .mockRejectedValueOnce(new SnapshotNotFoundError('Missing snapshot')),
+    } as unknown as RepositoryService;
+
+    const app = buildApp({ logger: false, repositoryService: mockService });
+
+    const okRes = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/mock-owner/mock-repo/diff?base=aaaaaaa&head=bbbbbbb',
+    });
+    expect(okRes.statusCode).toBe(200);
+    expect(JSON.parse(okRes.body).metrics.totalFilesDelta).toBe(3);
+
+    const missingParamRes = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/mock-owner/mock-repo/diff?base=aaaaaaa',
+    });
+    expect(missingParamRes.statusCode).toBe(400);
+    expect(JSON.parse(missingParamRes.body).error).toBe('ValidationError');
+
+    const ambiguousRes = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/mock-owner/mock-repo/diff?base=aaaaaaa&head=bbbbbbb',
+    });
+    expect(ambiguousRes.statusCode).toBe(400);
+    expect(JSON.parse(ambiguousRes.body).error).toBe('ValidationError');
+
+    const notFoundRes = await app.inject({
+      method: 'GET',
+      url: '/api/repositories/mock-owner/mock-repo/diff?base=aaaaaaa&head=ccccccc',
+    });
+    expect(notFoundRes.statusCode).toBe(404);
+    expect(JSON.parse(notFoundRes.body).error).toBe('NotFound');
   });
 });

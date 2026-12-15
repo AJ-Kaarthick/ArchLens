@@ -1,9 +1,12 @@
-import { eq, and, desc, sql as drizzleSql } from 'drizzle-orm';
-import type {
-  AnalysisResult,
-  LandmarkContent,
-  RepositoryMetadata,
-  RecentRepository,
+import { eq, and, desc, isNotNull, sql as drizzleSql } from 'drizzle-orm';
+import {
+  diffAnalyses,
+  type AnalysisResult,
+  type AnalysisSnapshotSummary,
+  type ArchitectureDiff,
+  type LandmarkContent,
+  type RepositoryMetadata,
+  type RecentRepository,
 } from '@archlens/shared';
 import { db } from '../db/index.js';
 import { repositories, analyses } from '../db/schema.js';
@@ -16,12 +19,26 @@ import {
 import { selectManifestPathsToFetch, runWithConcurrency } from './analyzer/manifest-selector.js';
 import {
   DEFAULT_EXCERPT_LINES,
+  LandmarkValidationError,
   sliceLandmarkContent,
   validateGitRef,
   validateLandmarkPath,
   validateOwnerRepo,
   type LandmarkMode,
 } from './landmark-content.js';
+
+export class SnapshotNotFoundError extends Error {
+  readonly statusCode = 404;
+  readonly suggestedAction: string | null;
+
+  constructor(message: string, suggestedAction: string | null = null) {
+    super(message);
+    this.name = 'SnapshotNotFoundError';
+    this.suggestedAction = suggestedAction;
+  }
+}
+
+const COMMIT_SHA_OR_PREFIX_REGEX = /^[0-9a-f]{7,40}$/i;
 
 export interface GetLandmarkContentOptions {
   mode?: LandmarkMode;
@@ -83,25 +100,10 @@ export class RepositoryService {
     };
   }
 
-  async analyze(
-    owner: string,
-    repo: string,
-    options?: { signal?: AbortSignal }
-  ): Promise<AnalysisResult> {
+  private async findRepositoryRow(owner: string, repo: string) {
     const cleanOwner = owner.trim();
     const cleanRepo = repo.trim().replace(/\.git$/, '');
-    const timings: Record<string, number> = {};
-    const t0 = Date.now();
-
-    // 1. Resolve current HEAD commit SHA (lightweight request)
-    const headCommit = await this.gh.getHeadCommit(cleanOwner, cleanRepo, 'HEAD', {
-      signal: options?.signal,
-    });
-    const currentCommitSha = headCommit.commitSha;
-    timings.resolveSha = Date.now() - t0;
-
-    // 2. Query repository record in PostgreSQL (case-insensitive)
-    const [existingRepo] = await db
+    const [repoRow] = await db
       .select()
       .from(repositories)
       .where(
@@ -111,6 +113,33 @@ export class RepositoryService {
         )
       )
       .limit(1);
+
+    return repoRow ?? null;
+  }
+
+  async analyze(
+    owner: string,
+    repo: string,
+    options?: { signal?: AbortSignal; ref?: string }
+  ): Promise<AnalysisResult> {
+    const cleanOwner = owner.trim();
+    const cleanRepo = repo.trim().replace(/\.git$/, '');
+    const targetRef =
+      options?.ref !== undefined && options.ref.trim().length > 0
+        ? validateGitRef(options.ref)
+        : 'HEAD';
+    const timings: Record<string, number> = {};
+    const t0 = Date.now();
+
+    // 1. Resolve target ref / HEAD commit SHA (lightweight request)
+    const headCommit = await this.gh.getHeadCommit(cleanOwner, cleanRepo, targetRef, {
+      signal: options?.signal,
+    });
+    const currentCommitSha = headCommit.commitSha;
+    timings.resolveSha = Date.now() - t0;
+
+    // 2. Query repository record in PostgreSQL (case-insensitive)
+    const existingRepo = await this.findRepositoryRow(cleanOwner, cleanRepo);
 
     if (existingRepo) {
       // 2a. Check for existing analysis by repository_id + commit_sha
@@ -167,8 +196,8 @@ export class RepositoryService {
       }
     }
 
-    // 3. Single-flight for concurrent cold analyses on the same repo & commit SHA
-    const flightKey = `${cleanOwner.toLowerCase()}/${cleanRepo.toLowerCase()}:${currentCommitSha}`;
+    // 3. Single-flight for concurrent cold analyses on the same repo, ref & commit SHA
+    const flightKey = `${cleanOwner.toLowerCase()}/${cleanRepo.toLowerCase()}@${targetRef}:${currentCommitSha}`;
     const inFlight = this.inFlightAnalyses.get(flightKey);
     if (inFlight) {
       return await inFlight;
@@ -497,6 +526,122 @@ export class RepositoryService {
     }
 
     return recents;
+  }
+
+  async listSnapshots(
+    owner: string,
+    repo: string,
+    limit = 20
+  ): Promise<AnalysisSnapshotSummary[]> {
+    const { owner: cleanOwner, repo: cleanRepo } = validateOwnerRepo(owner, repo);
+    const clampedLimit = Math.max(1, Math.min(50, limit));
+
+    const repoRow = await this.findRepositoryRow(cleanOwner, cleanRepo);
+    if (!repoRow) {
+      throw new SnapshotNotFoundError(
+        `No repository record found for '${cleanOwner}/${cleanRepo}'.`,
+        'Run POST /api/analyze first to ingest and store an analysis snapshot.'
+      );
+    }
+
+    const rows = await db
+      .select()
+      .from(analyses)
+      .where(and(eq(analyses.repositoryId, repoRow.id), isNotNull(analyses.commitSha)))
+      .orderBy(desc(analyses.analyzedAt), desc(analyses.id))
+      .limit(clampedLimit);
+
+    return rows.map((row) => ({
+      id: row.id,
+      commitSha: row.commitSha as string,
+      analyzedAt: row.analyzedAt.toISOString(),
+      totalFiles: row.metrics.totalFiles,
+      totalBytes: row.metrics.totalBytes,
+      primaryLanguage: repoRow.primaryLanguage ?? null,
+      techStackCount: row.techStack.length,
+      hasImportGraph: Boolean(row.architecture.importGraph),
+    }));
+  }
+
+  private async resolveSnapshotByShaOrPrefix(
+    repoRow: typeof repositories.$inferSelect,
+    shaOrPrefix: string,
+    label: 'base' | 'head'
+  ): Promise<AnalysisResult> {
+    const trimmed = typeof shaOrPrefix === 'string' ? shaOrPrefix.trim() : '';
+    if (!COMMIT_SHA_OR_PREFIX_REGEX.test(trimmed)) {
+      throw new LandmarkValidationError(
+        `Invalid '${label}' commit SHA '${shaOrPrefix}'. Expected 7 to 40 hexadecimal characters.`,
+        'Pass a full 40-character commit SHA or an unambiguous prefix of at least 7 hex characters.'
+      );
+    }
+
+    const normalized = trimmed.toLowerCase();
+    const matches = await db
+      .select()
+      .from(analyses)
+      .where(
+        and(
+          eq(analyses.repositoryId, repoRow.id),
+          normalized.length === 40
+            ? drizzleSql`lower(${analyses.commitSha}) = ${normalized}`
+            : drizzleSql`lower(${analyses.commitSha}) LIKE ${`${normalized}%`}`
+        )
+      )
+      .orderBy(desc(analyses.analyzedAt), desc(analyses.id))
+      .limit(2);
+
+    if (matches.length === 0) {
+      throw new SnapshotNotFoundError(
+        `No stored snapshot matching ${label} commit '${trimmed}' found for '${repoRow.owner}/${repoRow.name}'.`,
+        'Check GET /api/repositories/:owner/:repo/snapshots or analyze the target ref via POST /api/analyze.'
+      );
+    }
+
+    if (matches.length > 1) {
+      throw new LandmarkValidationError(
+        `Commit prefix '${trimmed}' for '${label}' matches multiple stored snapshots.`,
+        'Provide a longer commit SHA prefix or the full 40-character commit SHA.'
+      );
+    }
+
+    return this.formatAnalysisResult(repoRow, matches[0]);
+  }
+
+  async diffSnapshots(
+    owner: string,
+    repo: string,
+    baseSha: string,
+    headSha: string
+  ): Promise<ArchitectureDiff> {
+    const { owner: cleanOwner, repo: cleanRepo } = validateOwnerRepo(owner, repo);
+
+    if (!COMMIT_SHA_OR_PREFIX_REGEX.test(baseSha.trim())) {
+      throw new LandmarkValidationError(
+        `Invalid 'base' commit SHA '${baseSha}'. Expected 7 to 40 hexadecimal characters.`,
+        'Pass a full 40-character commit SHA or a prefix of at least 7 hex characters.'
+      );
+    }
+
+    if (!COMMIT_SHA_OR_PREFIX_REGEX.test(headSha.trim())) {
+      throw new LandmarkValidationError(
+        `Invalid 'head' commit SHA '${headSha}'. Expected 7 to 40 hexadecimal characters.`,
+        'Pass a full 40-character commit SHA or a prefix of at least 7 hex characters.'
+      );
+    }
+
+    const repoRow = await this.findRepositoryRow(cleanOwner, cleanRepo);
+    if (!repoRow) {
+      throw new SnapshotNotFoundError(
+        `No repository record found for '${cleanOwner}/${cleanRepo}'.`,
+        'Run POST /api/analyze first to ingest and store snapshots before diffing.'
+      );
+    }
+
+    const baseAnalysis = await this.resolveSnapshotByShaOrPrefix(repoRow, baseSha, 'base');
+    const headAnalysis = await this.resolveSnapshotByShaOrPrefix(repoRow, headSha, 'head');
+
+    return diffAnalyses(baseAnalysis, headAnalysis);
   }
 }
 

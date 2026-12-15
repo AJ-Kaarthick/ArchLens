@@ -79,6 +79,7 @@ describe('Router Utilities', () => {
 
     it('builds repository URL with query param for non-default tabs', () => {
       expect(buildRepoUrl('fastify', 'fastify', 'map')).toBe('/repos/fastify/fastify?tab=map');
+      expect(buildRepoUrl('fastify', 'fastify', 'diff')).toBe('/repos/fastify/fastify?tab=diff');
       expect(buildRepoUrl('fastify', 'fastify', 'execution')).toBe(
         '/repos/fastify/fastify?tab=execution'
       );
