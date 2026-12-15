@@ -206,7 +206,7 @@ export const FileTreeExplorer: React.FC<FileTreeExplorerProps> = ({ tree, onSele
               Repository File Tree
             </CardTitle>
             <span className="text-xs text-slate-500">
-              ({filteredItems.length} of {tree.length} files)
+              ({filteredItems.length} of {tree.length} {tree.length === 1 ? 'item' : 'items'})
             </span>
           </div>
 

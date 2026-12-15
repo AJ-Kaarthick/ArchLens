@@ -652,13 +652,22 @@ export const ArchitectureMapView: React.FC<ArchitectureMapViewProps> = ({
               {visibleEdges.map((edge) => {
                 const isConnected =
                   activeNode && (edge.from === activeNode.id || edge.to === activeNode.id);
+                const isImportEdge = edge.relation === 'imports';
+                const strokeColor = isImportEdge
+                  ? isConnected
+                    ? '#34d399'
+                    : '#10b981'
+                  : isConnected
+                  ? '#22d3ee'
+                  : '#38bdf8';
                 return (
                   <path
                     key={edge.id}
                     d={edge.path}
                     fill="none"
-                    stroke={isConnected ? '#22d3ee' : '#38bdf8'}
-                    strokeOpacity={activeNode ? (isConnected ? 0.92 : 0.18) : 0.45}
+                    stroke={strokeColor}
+                    strokeDasharray={isImportEdge ? '4 3' : undefined}
+                    strokeOpacity={activeNode ? (isConnected ? 0.92 : 0.18) : isImportEdge ? 0.55 : 0.45}
                     strokeWidth={isConnected ? 2.2 : 1.5}
                     markerEnd={
                       isConnected ? 'url(#arch-map-arrow-active)' : 'url(#arch-map-arrow)'
@@ -804,6 +813,18 @@ export const ArchitectureMapView: React.FC<ArchitectureMapViewProps> = ({
                   </div>
                 )}
 
+                {(activeNode.inboundImports !== undefined ||
+                  activeNode.outboundImports !== undefined) && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge variant="success" size="xs" mono>
+                      {activeNode.inboundImports ?? 0} inbound imports
+                    </Badge>
+                    <Badge variant="primary" size="xs" mono>
+                      {activeNode.outboundImports ?? 0} outbound imports
+                    </Badge>
+                  </div>
+                )}
+
                 {activeNode.rationale && (
                   <div className="space-y-1">
                     <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
@@ -830,17 +851,36 @@ export const ArchitectureMapView: React.FC<ArchitectureMapViewProps> = ({
                       Connected Nodes ({connectedNodes.length})
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {connectedNodes.map((cn) => (
-                        <button
-                          key={cn.id}
-                          type="button"
-                          onClick={() => setSelectedNodeId(cn.id)}
-                          className="font-mono text-[11px] px-2 py-1 rounded bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-cyan-300 border border-slate-800 transition cursor-pointer truncate max-w-full"
-                          title={`Inspect ${cn.label}`}
-                        >
-                          {truncate(cn.label, 24)}
-                        </button>
-                      ))}
+                      {connectedNodes.map((cn) => {
+                        const isImportNeighbor = visibleEdges.some(
+                          (e) =>
+                            e.relation === 'imports' &&
+                            ((e.from === activeNode.id && e.to === cn.id) ||
+                              (e.to === activeNode.id && e.from === cn.id))
+                        );
+                        return (
+                          <button
+                            key={cn.id}
+                            type="button"
+                            onClick={() => setSelectedNodeId(cn.id)}
+                            className={`font-mono text-[11px] px-2 py-1 rounded bg-slate-950 hover:bg-slate-800 border transition cursor-pointer truncate max-w-full inline-flex items-center gap-1.5 ${
+                              isImportNeighbor
+                                ? 'text-emerald-300 border-emerald-500/40 hover:text-emerald-200'
+                                : 'text-slate-300 border-slate-800 hover:text-cyan-300'
+                            }`}
+                            title={
+                              isImportNeighbor
+                                ? `Inspect ${cn.label} (static import link)`
+                                : `Inspect ${cn.label}`
+                            }
+                          >
+                            <span>{truncate(cn.label, 22)}</span>
+                            {isImportNeighbor && (
+                              <span className="text-[9px] uppercase text-emerald-400">imports</span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}

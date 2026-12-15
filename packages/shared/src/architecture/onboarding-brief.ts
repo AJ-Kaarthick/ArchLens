@@ -124,9 +124,52 @@ export function buildOnboardingBrief(analysis: AnalysisResult): string {
     .slice(0, 6);
   if (topLanguages.length > 0) {
     const langSummary = topLanguages
-      .map(([lang, stat]) => `${lang} (${stat.percentage.toFixed(1)}%, ${stat.fileCount} files)`)
+      .map(
+        ([lang, stat]) =>
+          `${lang} (${stat.percentage.toFixed(1)}%, ${stat.fileCount} ${
+            stat.fileCount === 1 ? 'file' : 'files'
+          })`
+      )
       .join(', ');
     lines.push(`- **Top Languages:** ${langSummary}`);
+  }
+
+  if (
+    architecture.importGraph &&
+    (architecture.importGraph.hotspots.length > 0 || architecture.importGraph.edges.length > 0)
+  ) {
+    const ig = architecture.importGraph;
+    lines.push('');
+    lines.push('## Module Hotspots & Static Imports');
+    lines.push('');
+    lines.push(
+      `- **Analyzed Source Files:** ${ig.analyzedFiles} (${
+        ig.truncated ? 'bounded sample' : 'complete match'
+      })`
+    );
+    lines.push(`- **Resolved Internal Import Edges:** ${ig.totalEdges}`);
+
+    if (ig.hotspots.length > 0) {
+      lines.push('');
+      lines.push('| File | Inbound | Outbound | Ecosystem |');
+      lines.push('| :--- | ---: | ---: | :--- |');
+      for (const spot of ig.hotspots.slice(0, 10)) {
+        lines.push(
+          `| \`${escapeTableCell(spot.path)}\` | ${spot.inboundCount} | ${
+            spot.outboundCount
+          } | ${escapeTableCell(spot.ecosystem)} |`
+        );
+      }
+    }
+
+    if (ig.edges.length > 0) {
+      lines.push('');
+      lines.push('**Resolved Module Imports (sample):**');
+      lines.push('');
+      for (const edge of ig.edges.slice(0, 15)) {
+        lines.push(`- \`${edge.from}\` -> \`${edge.to}\` (\`${edge.specifier}\`)`);
+      }
+    }
   }
 
   lines.push('');

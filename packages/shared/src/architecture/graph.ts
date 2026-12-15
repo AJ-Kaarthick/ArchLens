@@ -15,7 +15,7 @@ export type GraphNodeKind =
   | 'landmark'
   | 'tech';
 
-export type GraphEdgeRelation = 'declares' | 'contains' | 'routes-to' | 'uses';
+export type GraphEdgeRelation = 'declares' | 'contains' | 'routes-to' | 'uses' | 'imports';
 
 export interface ArchitectureGraphNode {
   id: string;
@@ -28,6 +28,8 @@ export interface ArchitectureGraphNode {
   rationale?: string;
   evidence?: string;
   evidenceSource?: ReadingGuidanceEvidenceSource;
+  inboundImports?: number;
+  outboundImports?: number;
   x: number;
   y: number;
   width: number;
@@ -204,6 +206,24 @@ function buildCubicEdgePath(from: ArchitectureGraphNode, to: ArchitectureGraphNo
   const sy = Math.round(from.y + from.height);
   const tx = Math.round(to.x + to.width / 2);
   const ty = Math.round(to.y);
+  const midY = Math.round(sy + (ty - sy) / 2);
+  return `M ${sx} ${sy} C ${sx} ${midY}, ${tx} ${midY}, ${tx} ${ty}`;
+}
+
+function buildImportEdgePath(from: ArchitectureGraphNode, to: ArchitectureGraphNode): string {
+  if (from.y < to.y) {
+    return buildCubicEdgePath(from, to);
+  }
+  const sx = Math.round(from.x + from.width / 2);
+  const tx = Math.round(to.x + to.width / 2);
+  if (from.y === to.y) {
+    const sy = Math.round(from.y + from.height);
+    const ty = Math.round(to.y + to.height);
+    const arcY = sy + 28;
+    return `M ${sx} ${sy} C ${sx} ${arcY}, ${tx} ${arcY}, ${tx} ${ty}`;
+  }
+  const sy = Math.round(from.y);
+  const ty = Math.round(to.y + to.height);
   const midY = Math.round(sy + (ty - sy) / 2);
   return `M ${sx} ${sy} C ${sx} ${midY}, ${tx} ${midY}, ${tx} ${ty}`;
 }
@@ -459,6 +479,63 @@ export function buildArchitectureGraph(analysis: AnalysisResult): ArchitectureGr
       relation: 'uses',
       path: buildCubicEdgePath(source, tech),
     });
+  }
+
+  // Enrich mapped file-backed nodes with static import metrics and resolved module import edges
+  const importGraph = analysis.architecture.importGraph;
+  if (importGraph) {
+    const nodeByPath = new Map<string, ArchitectureGraphNode>();
+    for (const node of allNodes) {
+      if (node.filePath && !nodeByPath.has(node.filePath)) {
+        nodeByPath.set(node.filePath, node);
+      }
+    }
+
+    const hotspotMap = new Map<string, { inboundCount: number; outboundCount: number }>();
+    for (const spot of importGraph.hotspots) {
+      hotspotMap.set(spot.path, {
+        inboundCount: spot.inboundCount,
+        outboundCount: spot.outboundCount,
+      });
+    }
+
+    const derivedCounts = new Map<string, { inboundCount: number; outboundCount: number }>();
+    for (const imp of importGraph.edges) {
+      const fromEntry = derivedCounts.get(imp.from) ?? { inboundCount: 0, outboundCount: 0 };
+      fromEntry.outboundCount += 1;
+      derivedCounts.set(imp.from, fromEntry);
+
+      const toEntry = derivedCounts.get(imp.to) ?? { inboundCount: 0, outboundCount: 0 };
+      toEntry.inboundCount += 1;
+      derivedCounts.set(imp.to, toEntry);
+    }
+
+    for (const [filePath, node] of nodeByPath.entries()) {
+      const stats = hotspotMap.get(filePath) ?? derivedCounts.get(filePath);
+      if (stats) {
+        node.inboundImports = stats.inboundCount;
+        node.outboundImports = stats.outboundCount;
+      }
+    }
+
+    const seenImportPairs = new Set<string>();
+    for (const imp of importGraph.edges) {
+      const fromNode = nodeByPath.get(imp.from);
+      const toNode = nodeByPath.get(imp.to);
+      if (!fromNode || !toNode || fromNode.id === toNode.id) continue;
+
+      const pairKey = `${fromNode.id}->${toNode.id}`;
+      if (seenImportPairs.has(pairKey)) continue;
+      seenImportPairs.add(pairKey);
+
+      edges.push({
+        id: `edge_import_${fromNode.id}_${toNode.id}`,
+        from: fromNode.id,
+        to: toNode.id,
+        relation: 'imports',
+        path: buildImportEdgePath(fromNode, toNode),
+      });
+    }
   }
 
   return {

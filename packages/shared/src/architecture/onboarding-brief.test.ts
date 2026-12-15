@@ -132,4 +132,48 @@ describe('buildOnboardingBrief', () => {
     expect(md).toContain('0 B');
     expect(md).toContain('```mermaid\nflowchart TD');
   });
+
+  it('uses singular 1 file grammar and renders Module Hotspots & Static Imports when present', () => {
+    const base = makeAnalysis();
+    const md = buildOnboardingBrief(
+      makeAnalysis({
+        architecture: {
+          ...base.architecture,
+          importGraph: {
+            analyzedFiles: 3,
+            totalEdges: 2,
+            truncated: false,
+            edges: [
+              {
+                from: 'apps/api/src/server.ts',
+                to: 'packages/shared/src/index.ts',
+                specifier: '@archlens/shared',
+                ecosystem: 'node',
+              },
+            ],
+            hotspots: [
+              {
+                path: 'packages/shared/src/index.ts',
+                inboundCount: 2,
+                outboundCount: 0,
+                ecosystem: 'node',
+              },
+            ],
+          },
+        },
+        metrics: {
+          ...base.metrics,
+          languages: {
+            TypeScript: { bytes: 1000, percentage: 100, fileCount: 1 },
+          },
+        },
+      })
+    );
+
+    expect(md).toContain('(100.0%, 1 file)');
+    expect(md).not.toContain('1 files');
+    expect(md).toContain('## Module Hotspots & Static Imports');
+    expect(md).toContain('| `packages/shared/src/index.ts` | 2 | 0 | node |');
+    expect(md).toContain('`apps/api/src/server.ts` -> `packages/shared/src/index.ts`');
+  });
 });
