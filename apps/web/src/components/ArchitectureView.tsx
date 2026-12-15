@@ -8,6 +8,7 @@ import {
   ArrowRight,
   CheckCircle2,
   BookOpen,
+  Network,
 } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardContent } from './ui/Card.tsx';
 import { Badge } from './ui/Badge.tsx';
@@ -306,6 +307,89 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
           </CardContent>
         </Card>
       </div>
+
+      {/* Module Hotspots & Static Imports */}
+      {architecture.importGraph &&
+        (architecture.importGraph.hotspots.length > 0 ||
+          architecture.importGraph.edges.length > 0) && (
+          <Card variant="default">
+            <CardHeader>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <CardTitle>
+                  <Network size={16} className="text-emerald-400" />
+                  <span>Module Hotspots &amp; Static Imports</span>
+                </CardTitle>
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <Badge variant="neutral" size="xs" mono>
+                    {architecture.importGraph.analyzedFiles}{' '}
+                    {architecture.importGraph.analyzedFiles === 1 ? 'file' : 'files'} scanned
+                  </Badge>
+                  <Badge variant="cyan" size="xs" mono>
+                    {architecture.importGraph.totalEdges}{' '}
+                    {architecture.importGraph.totalEdges === 1 ? 'edge' : 'edges'}
+                  </Badge>
+                  {architecture.importGraph.truncated && (
+                    <Badge variant="warning" size="xs">
+                      Bounded sample
+                    </Badge>
+                  )}
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {architecture.importGraph.hotspots.length > 0 ? (
+                <ul className="divide-y divide-slate-800/80">
+                  {architecture.importGraph.hotspots.map((spot) => (
+                    <li key={spot.path} className="py-1 first:pt-0 last:pb-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSelectLandmark?.({
+                            path: spot.path,
+                            name: spot.path.split('/').pop() || spot.path,
+                            type: 'entry',
+                            description: `Static module hub (${spot.inboundCount} inbound, ${spot.outboundCount} outbound resolved imports)`,
+                          })
+                        }
+                        className="w-full py-2 px-2.5 -mx-2.5 rounded-lg hover:bg-slate-800/70 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span
+                            title={spot.path}
+                            className="font-mono text-slate-200 group-hover:text-emerald-300 bg-slate-950/80 px-2 py-1 rounded border border-slate-800 group-hover:border-slate-700 truncate block max-w-full transition-colors"
+                          >
+                            {spot.path}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <Badge variant="neutral" size="xs" mono>
+                            {spot.ecosystem}
+                          </Badge>
+                          <Badge variant="success" size="xs" mono>
+                            {spot.inboundCount} in
+                          </Badge>
+                          <Badge variant="primary" size="xs" mono>
+                            {spot.outboundCount} out
+                          </Badge>
+                          <ArrowRight
+                            size={13}
+                            className="text-slate-600 group-hover:text-emerald-400 group-hover:translate-x-0.5 transition"
+                          />
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs text-slate-500 italic">
+                  Resolved {architecture.importGraph.totalEdges} internal module{' '}
+                  {architecture.importGraph.totalEdges === 1 ? 'import' : 'imports'} without central
+                  hubs.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        )}
     </div>
   );
 };

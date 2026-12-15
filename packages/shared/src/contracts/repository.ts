@@ -181,6 +181,37 @@ export const LandmarkSelectionSchema = z.object({
 
 export type LandmarkSelection = z.infer<typeof LandmarkSelectionSchema>;
 
+export const EcosystemIdSchema = z.enum(['node', 'python', 'go', 'rust']);
+export type EcosystemId = z.infer<typeof EcosystemIdSchema>;
+
+export const ModuleImportEdgeSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+  specifier: z.string(),
+  ecosystem: EcosystemIdSchema,
+});
+
+export type ModuleImportEdge = z.infer<typeof ModuleImportEdgeSchema>;
+
+export const ModuleHotspotSchema = z.object({
+  path: z.string(),
+  inboundCount: z.number().int().nonnegative(),
+  outboundCount: z.number().int().nonnegative(),
+  ecosystem: EcosystemIdSchema,
+});
+
+export type ModuleHotspot = z.infer<typeof ModuleHotspotSchema>;
+
+export const ImportGraphSummarySchema = z.object({
+  analyzedFiles: z.number().int().nonnegative(),
+  totalEdges: z.number().int().nonnegative(),
+  truncated: z.boolean().default(false),
+  edges: z.array(ModuleImportEdgeSchema),
+  hotspots: z.array(ModuleHotspotSchema),
+});
+
+export type ImportGraphSummary = z.infer<typeof ImportGraphSummarySchema>;
+
 export const ArchitectureOverviewSchema = z.object({
   isMonorepo: z.boolean(),
   monorepoTool: z.string().nullable(),
@@ -189,6 +220,7 @@ export const ArchitectureOverviewSchema = z.object({
   primaryEntrypoints: z.array(z.string()),
   keyLandmarks: z.array(LandmarkInfoSchema),
   readingGuidance: z.array(ReadingGuidanceItemSchema).optional(),
+  importGraph: ImportGraphSummarySchema.optional(),
 });
 
 export type ArchitectureOverview = z.infer<typeof ArchitectureOverviewSchema>;

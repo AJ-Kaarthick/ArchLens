@@ -1164,5 +1164,18 @@ serde = "1.0"
       expect(arch.primaryEntrypoints).not.toContain('examples/demo/index.ts');
       expect(arch.primaryEntrypoints).not.toContain('scripts/build-helper.js');
     });
+
+    it('normalizes Dockerfile FROM evidence without duplicating FROM FROM', () => {
+      const tree = [makeBlob('Dockerfile', 120)];
+      const detections = detectTechStack(tree, {
+        Dockerfile: 'FROM   node:20-alpine\nWORKDIR /app',
+      });
+
+      const nodeRuntime = detections.find((d) => d.category === 'runtime' && d.name === 'Node.js');
+      expect(nodeRuntime).toBeDefined();
+      expect(nodeRuntime?.version).toBe('20-alpine');
+      expect(nodeRuntime?.evidence).toBe('Dockerfile -> FROM node:20-alpine');
+      expect(nodeRuntime?.evidence).not.toContain('FROM FROM');
+    });
   });
 });

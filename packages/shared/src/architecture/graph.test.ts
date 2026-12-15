@@ -189,4 +189,69 @@ describe('shared architecture graph engine', () => {
     expect(mermaid.startsWith('flowchart TD')).toBe(true);
     expect(mermaid).toContain('subgraph layer_workspaces["Workspaces"]');
   });
+
+  it('attaches import counts to mapped nodes and emits deduplicated imports edges without increasing node count', () => {
+    const base = makeBaseAnalysis();
+    const enriched = makeBaseAnalysis({
+      architecture: {
+        ...base.architecture,
+        keyLandmarks: [
+          ...base.architecture.keyLandmarks,
+          { path: 'packages/shared/src/index.ts', name: 'index.ts', type: 'entry' },
+        ],
+        importGraph: {
+          analyzedFiles: 4,
+          totalEdges: 2,
+          truncated: false,
+          edges: [
+            {
+              from: 'apps/api/src/server.ts',
+              to: 'packages/shared/src/index.ts',
+              specifier: '@archlens/shared',
+              ecosystem: 'node',
+            },
+            {
+              from: 'apps/api/src/server.ts',
+              to: 'packages/shared/src/index.ts',
+              specifier: '@archlens/shared',
+              ecosystem: 'node',
+            },
+          ],
+          hotspots: [
+            {
+              path: 'packages/shared/src/index.ts',
+              inboundCount: 1,
+              outboundCount: 0,
+              ecosystem: 'node',
+            },
+            {
+              path: 'apps/api/src/server.ts',
+              inboundCount: 0,
+              outboundCount: 1,
+              ecosystem: 'node',
+            },
+          ],
+        },
+      },
+    });
+
+    const baseGraph = buildArchitectureGraph(base);
+    const enrichedGraph = buildArchitectureGraph(enriched);
+    expect(enrichedGraph.nodes.length).toBeLessThanOrEqual(20);
+    expect(enrichedGraph.nodes.length).toBeGreaterThanOrEqual(baseGraph.nodes.length);
+
+    const apiNode = enrichedGraph.nodes.find((n) => n.filePath === 'apps/api/src/server.ts');
+    const sharedNode = enrichedGraph.nodes.find(
+      (n) => n.filePath === 'packages/shared/src/index.ts'
+    );
+    expect(apiNode?.outboundImports).toBe(1);
+    expect(sharedNode?.inboundImports).toBe(1);
+
+    const importEdges = enrichedGraph.edges.filter((e) => e.relation === 'imports');
+    expect(importEdges).toHaveLength(1);
+    expect(importEdges[0]).toMatchObject({ from: apiNode!.id, to: sharedNode!.id });
+
+    const mermaid = serializeGraphToMermaid(enrichedGraph);
+    expect(mermaid).toContain('-->|imports|');
+  });
 });

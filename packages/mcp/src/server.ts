@@ -272,5 +272,68 @@ export function createArchLensMcpServer(client: ArchLensApiClient): McpServer {
     }
   );
 
+  server.registerTool(
+    'get_import_hotspots',
+    {
+      description:
+        'Returns resolved static module import edges and hub hotspot rankings (inbound/outbound counts) from the repository analysis.',
+      inputSchema: {
+        owner: z.string().min(1).describe('GitHub repository owner.'),
+        repo: z.string().min(1).describe('GitHub repository name.'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(20)
+          .optional()
+          .describe('Maximum hotspots to return (1-20, default 10).'),
+      },
+      annotations: { title: 'Get Module Import Hotspots', readOnlyHint: true },
+    },
+    async ({ owner, repo, limit }) => {
+      try {
+        const analysis = await client.getLatestAnalysis(owner, repo);
+        const importGraph = analysis.architecture.importGraph;
+        if (!importGraph) {
+          return textResult(
+            JSON.stringify(
+              {
+                repository: `${analysis.repository.owner}/${analysis.repository.name}`,
+                commitSha: analysis.commitSha,
+                analyzedFiles: 0,
+                totalEdges: 0,
+                truncated: false,
+                hotspots: [],
+                edges: [],
+                note: 'No static import graph present on this cached snapshot (may predate v1.3 or contain no sampled source files). Run analyze_repository to refresh.',
+              },
+              null,
+              2
+            )
+          );
+        }
+
+        const cap = limit ?? 10;
+        return textResult(
+          JSON.stringify(
+            {
+              repository: `${analysis.repository.owner}/${analysis.repository.name}`,
+              commitSha: analysis.commitSha,
+              analyzedFiles: importGraph.analyzedFiles,
+              totalEdges: importGraph.totalEdges,
+              truncated: importGraph.truncated,
+              hotspots: importGraph.hotspots.slice(0, cap),
+              edges: importGraph.edges,
+            },
+            null,
+            2
+          )
+        );
+      } catch (err: unknown) {
+        return formatToolError(err);
+      }
+    }
+  );
+
   return server;
 }

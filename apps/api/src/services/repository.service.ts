@@ -7,8 +7,12 @@ import type {
 } from '@archlens/shared';
 import { db } from '../db/index.js';
 import { repositories, analyses } from '../db/schema.js';
-import { githubService, GitHubService } from './github.service.js';
-import { analyzeRepositoryData } from './analyzer/index.js';
+import { githubService, GitHubRateLimitError, GitHubService } from './github.service.js';
+import {
+  analyzeRepositoryData,
+  detectArchitecture,
+  selectSourcePathsToFetch,
+} from './analyzer/index.js';
 import { selectManifestPathsToFetch, runWithConcurrency } from './analyzer/manifest-selector.js';
 import {
   DEFAULT_EXCERPT_LINES,
@@ -264,6 +268,50 @@ export class RepositoryService {
     });
     timings.manifests = Date.now() - tManifests;
 
+    // 4b. Fetch bounded source files (max 20) prioritized by entrypoints and landmarks for static import graph
+    const initialArchitecture = detectArchitecture(treeResult.tree, manifestContents);
+    const sourceSelection = selectSourcePathsToFetch(
+      treeResult.tree,
+      {
+        entrypoints: initialArchitecture.primaryEntrypoints,
+        landmarks: initialArchitecture.keyLandmarks,
+      },
+      20
+    );
+    const sourceContents: Record<string, string> = {};
+    let rateLimitHitDuringSourceFetch = false;
+
+    if (sourceSelection.paths.length > 0 && !signal?.aborted) {
+      const tSources = Date.now();
+      await runWithConcurrency(sourceSelection.paths, 4, async (sourcePath) => {
+        if (rateLimitHitDuringSourceFetch || signal?.aborted) return;
+        try {
+          const file = await this.gh.getFileContent(
+            cleanOwner,
+            cleanRepo,
+            sourcePath,
+            currentCommitSha
+          );
+          if (!file.isTruncated) {
+            sourceContents[sourcePath] = file.content;
+          }
+        } catch (err: unknown) {
+          if (
+            err instanceof GitHubRateLimitError ||
+            (err as { isRateLimit?: boolean })?.isRateLimit
+          ) {
+            rateLimitHitDuringSourceFetch = true;
+          }
+          console.warn(
+            `[RepositoryService] Optional source file '${sourcePath}' failed to load for ${cleanOwner}/${cleanRepo}: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
+      });
+      timings.sources = Date.now() - tSources;
+    }
+
     // 5. Perform deterministic analysis with the REAL commit SHA
     const tAnalyze = Date.now();
     const analysis = analyzeRepositoryData({
@@ -271,6 +319,8 @@ export class RepositoryService {
       commitSha: currentCommitSha,
       rawTree: treeResult.tree,
       manifestContents,
+      sourceContents,
+      sourceSelectionTruncated: sourceSelection.truncated,
       analyzedAt: new Date().toISOString(),
     });
     timings.analyze = Date.now() - tAnalyze;

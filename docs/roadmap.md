@@ -109,11 +109,13 @@ ArchLens follows a staged, milestone-driven development roadmap. Each phase deli
 - **One-Click `ARCHITECTURE.md` Web Export:** Added Copy and Download `ARCHITECTURE.md` actions to `RepoHeader` and bumped UI version badges to `v1.2.0`.
 - **Local Stdio MCP Server (`packages/mcp`, `@archlens/mcp`):** Built an HTTP-backed Model Context Protocol stdio server (`ARCHLENS_API_URL`, default `http://localhost:3000`) registering 8 tools (`analyze_repository`, `get_latest_analysis`, `get_architecture_map`, `generate_onboarding_brief`, `peek_code`, `search_repository`, `list_recent_repositories`, `get_capabilities`) with pure JSON-RPC stdout (`console.error`-only diagnostics) and automatic `commitSha` resolution on `peek_code`.
 
-## Upcoming Milestones — Planned
+## v1.3.0 — Shipped
 
-### v1.3 — Planned
-- Modular per-ecosystem analyzer plugins (`node`, `python`, `go`, `rust`)
-- Static import graph extraction and architectural hub/hotspot detection
+- **Modular Per-Ecosystem Analyzer Plugins (`node`, `python`, `go`, `rust`):** Extracted language-specific tech stack, workspace, and declared/idiomatic entrypoint rules into `apps/api/src/services/analyzer/ecosystems/` while normalizing Dockerfile `FROM` evidence.
+- **Bounded Zero-Clone Static Import Graph & Hub Hotspots:** Added `selectSourcePathsToFetch` (up to 20 prioritized non-test source files `<= 128 KB`), pure multi-language static import resolution (`extractImportGraph` for Node/TS, Python, Go, and Rust), and `architecture.importGraph` persisted transparently inside existing `analyses.architecture` `jsonb` rows with zero Drizzle migrations.
+- **Full-Stack Hotspot Surfacing:** Enriched `@archlens/shared` architecture graph edges (`imports`), `ARCHITECTURE.md` onboarding briefs, Web UI (`ArchitectureView` clickable hotspots, `ArchitectureMapView` inspector counts & `imports` edges, singular `1 file` grammar), and `@archlens/mcp` (`get_import_hotspots`).
+
+## Upcoming Milestones — Planned
 
 ### v2.0 — Planned
 - Session-scoped private repository PAT support

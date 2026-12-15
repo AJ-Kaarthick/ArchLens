@@ -104,7 +104,9 @@ export const MetricsView: React.FC<MetricsViewProps> = ({ metrics }) => {
                     {formatBytes(stat.bytes)}
                   </span>
                 </div>
-                <div className="text-[10px] text-slate-500">{stat.fileCount} files</div>
+                <div className="text-[10px] text-slate-500">
+                  {stat.fileCount} {stat.fileCount === 1 ? 'file' : 'files'}
+                </div>
               </div>
             ))}
           </div>
@@ -132,7 +134,9 @@ export const MetricsView: React.FC<MetricsViewProps> = ({ metrics }) => {
                     {cat}
                   </span>
                   <div className="flex items-center gap-3">
-                    <span className="text-slate-500 text-[11px]">{stat.fileCount} files</span>
+                    <span className="text-slate-500 text-[11px]">
+                      {stat.fileCount} {stat.fileCount === 1 ? 'file' : 'files'}
+                    </span>
                     <span className="font-mono text-slate-400 text-[11px]">
                       {formatBytes(stat.bytes)}
                     </span>

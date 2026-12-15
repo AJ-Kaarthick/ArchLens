@@ -98,7 +98,7 @@ async function setupMcpPair(fetchFn: typeof fetch) {
 }
 
 describe('ArchLens MCP Server', () => {
-  it('registers all 8 deterministic tools', async () => {
+  it('registers all 9 deterministic tools', async () => {
     const fetchMock = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>();
     const { mcpClient, close } = await setupMcpPair(fetchMock);
 
@@ -110,6 +110,7 @@ describe('ArchLens MCP Server', () => {
         'generate_onboarding_brief',
         'get_architecture_map',
         'get_capabilities',
+        'get_import_hotspots',
         'get_latest_analysis',
         'list_recent_repositories',
         'peek_code',
@@ -307,6 +308,61 @@ describe('ArchLens MCP Server', () => {
         arguments: {},
       });
       expect((capRes.content as Array<{ text: string }>)[0].text).toContain('"ai": false');
+    } finally {
+      await close();
+    }
+  });
+
+  it('returns static import hotspots via get_import_hotspots and degrades cleanly on legacy snapshots', async () => {
+    const legacyAnalysis = makeAnalysis();
+    const enrichedAnalysis = makeAnalysis();
+    enrichedAnalysis.architecture.importGraph = {
+      analyzedFiles: 4,
+      totalEdges: 2,
+      truncated: false,
+      edges: [
+        {
+          from: 'apps/api/src/server.ts',
+          to: 'packages/shared/src/index.ts',
+          specifier: '@archlens/shared',
+          ecosystem: 'node',
+        },
+      ],
+      hotspots: [
+        {
+          path: 'packages/shared/src/index.ts',
+          inboundCount: 2,
+          outboundCount: 0,
+          ecosystem: 'node',
+        },
+      ],
+    };
+
+    const fetchMock = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>(async (input) => {
+      const url = String(input);
+      if (url.includes('/acme/legacy/latest')) {
+        return jsonResponse(legacyAnalysis);
+      }
+      return jsonResponse(enrichedAnalysis);
+    });
+
+    const { mcpClient, close } = await setupMcpPair(fetchMock);
+    try {
+      const enrichedRes = await mcpClient.callTool({
+        name: 'get_import_hotspots',
+        arguments: { owner: 'acme', repo: 'platform', limit: 5 },
+      });
+      const parsedEnriched = JSON.parse((enrichedRes.content as Array<{ text: string }>)[0].text);
+      expect(parsedEnriched.totalEdges).toBe(2);
+      expect(parsedEnriched.hotspots[0].path).toBe('packages/shared/src/index.ts');
+
+      const legacyRes = await mcpClient.callTool({
+        name: 'get_import_hotspots',
+        arguments: { owner: 'acme', repo: 'legacy' },
+      });
+      const parsedLegacy = JSON.parse((legacyRes.content as Array<{ text: string }>)[0].text);
+      expect(parsedLegacy.hotspots).toEqual([]);
+      expect(parsedLegacy.note).toContain('predate v1.3');
     } finally {
       await close();
     }
