@@ -4,7 +4,7 @@ ArchLens handles untrusted third-party repository data from GitHub. Security is 
 
 ---
 
-## Current Protections (Post-v1 Hardened)
+## Current Protections (v2.0.0)
 
 ### 1. Secret Isolation
 
@@ -40,7 +40,7 @@ When processing untrusted repository content (repository descriptions, README ex
 
 ### 6. Provider Timeouts & Cost / Rate Defense
 
-- External AI requests enforce bounded `AbortController` timeouts (`GeminiAIProvider`: 18s overall deadline budget / 6s per attempt across fallback tiers; `OpenAICompatibleProvider`: 10s per attempt; `GeminiEmbeddingProvider`: 15s batch timeout) to prevent hanging connections.
+- External AI requests enforce bounded `AbortController` timeouts (`GeminiAIProvider` and `OpenAICompatibleProvider` share configurable `AI_PROVIDER_TIMEOUT_MS`, default `20000 ms` per attempt, and `AI_JOB_TIMEOUT_MS`, default `60000 ms` overall job deadline with headroom for fallback tiers; `GeminiEmbeddingProvider` enforces a `15s` batch timeout) to prevent hanging connections.
 - PostgreSQL caching keyed on `(repository_id, commit_sha, topic, target, prompt_version)` eliminates repeat model queries for previously analyzed commits, ensuring zero token spend on repeated requests.
 - Setting `AI_DISABLED=true`, `AI_PROVIDER=none`, or `EMBEDDING_PROVIDER=none` disables external AI/embedding calls cleanly while keeping all deterministic analysis, *Start Here* reading guidance, Code Peek, and lexical search operational.
 

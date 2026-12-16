@@ -26,7 +26,7 @@ ArchLens solves this by establishing a **factual, deterministic baseline** as it
 
 ---
 
-## What Works Today (Phase 1 through Phase 7)
+## What Works Today (v2.0.0)
 
 - **Bounded GitHub Ingestion:** Fetches repository metadata and recursive file trees via the GitHub REST API v3 without git cloning.
 - **Safety Bounds:** Enforces a strict 10,000-item tree bound, 256 KB landmark file preview bound, max 100 files, and max 500 code chunks per repository.

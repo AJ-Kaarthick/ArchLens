@@ -154,7 +154,7 @@ Rate limiting is disabled on all health probes.
 
 ## 6. Build Workspace Packages
 
-Build `@archlens/shared`, `@archlens/api`, and `@archlens/web`:
+Build `@archlens/shared`, `@archlens/api`, `@archlens/web`, and `@archlens/mcp`:
 
 ```bash
 pnpm -r run build
@@ -281,5 +281,5 @@ CI is configured under `.github/workflows/ci.yml` and triggers on pushes and pul
 - **In-Memory Rate Limiting**: Rate limits are enforced per-process using `@fastify/rate-limit`. Horizontal scaling across multiple container instances would require ingress/gateway rate limiting or a shared store.
 - **Intentionally Deferred Capabilities**:
   - Authentication and multi-tenant authorization (planned for post-Phase 7).
-  - Distributed job queues (Redis/BullMQ) — current bounded synchronous workloads do not justify premature queue infrastructure.
+  - Distributed job queues (Redis/BullMQ) — current bounded REST analysis and in-process async queues (`ExplanationRunner` / background indexing backed by persisted PostgreSQL `background_jobs`) do not require external queue brokers.
   - Kubernetes manifests or distributed cloud orchestration.

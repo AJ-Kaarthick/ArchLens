@@ -8,8 +8,10 @@ ArchLens is designed around a modular `pnpm` workspaces monorepo, enforcing stri
 
 ```
 [apps/web] (React + Vite) ──┐
-                            ├─► [@archlens/shared] (Zod Contracts & Domain Types)
-[apps/api] (Fastify + ORM) ─┘
+                            ├─► [@archlens/shared] (Zod Contracts, Graph & Domain Types)
+[apps/api] (Fastify + ORM) ─┤
+                            │
+[packages/mcp] (Stdio MCP) ─┘
 ```
 
 - **`apps/web`**: Lightweight client-side application.
@@ -39,7 +41,7 @@ apps/api/src/
 │   ├── env.ts              # Safe .env file resolution & loading
 │   └── rate-limit.ts       # Category-partitioned rate limit configuration
 ├── db/
-│   ├── schema.ts           # Drizzle tables (repositories, analyses, ai_explanations, code_chunks, repository_executions)
+│   ├── schema.ts           # Drizzle tables (repositories, analyses, ai_explanations, code_chunks, repository_executions, background_jobs)
 │   ├── migrate.ts          # Dedicated Drizzle migration runner (pnpm db:migrate)
 │   ├── check-drift.ts      # Schema/migration drift checker (pnpm db:check)
 │   └── index.ts            # Connection pool configuration, checkDbConnection(), and pgvector detection
@@ -48,8 +50,11 @@ apps/api/src/
 │   ├── landmark-content.ts # Commit-pinned owner/repo/ref/path validation & bounded excerpt parser
 │   ├── repository.service.ts # Ingestion orchestration, commit-SHA deduplication & Postgres upserts
 │   ├── analyzer/
+│   │   ├── ecosystems/        # Per-ecosystem analyzer plugins (node, python, go, rust)
 │   │   ├── categorizer.ts     # File categorization & landmark detection
 │   │   ├── manifest-selector.ts # Deterministic manifest discovery across monorepos
+│   │   ├── source-selector.ts # Bounded prioritized source selection for static import graph
+│   │   ├── import-graph.ts    # Multi-language static import resolution & hub hotspot detection
 │   │   ├── tech-stack.ts      # Manifest & tree-based tech stack detection
 │   │   ├── architecture.ts    # Monorepo, pattern detection & evidence-linked readingGuidance
 │   │   ├── metrics.ts         # Structural and language metrics
@@ -90,6 +95,7 @@ apps/api/src/
 │   ├── repository.routes.ts   # Analysis, recents & bounded landmark Code Peek routes
 │   ├── ai.routes.ts           # Grounded explanations (/explain) & async insights (/insights/:topic)
 │   ├── search.routes.ts       # Search (/search) & async indexing (/index, /index-status)
+│   ├── jobs.routes.ts         # Persisted background job ledger (/api/jobs)
 │   └── execution.routes.ts    # Opt-in eligibility, execution & preview routes (disabled by default)
 └── server.ts                  # App factory, CORS, redaction logger & startup bootstrap
 ```
@@ -111,4 +117,4 @@ apps/api/src/
 11. **Health Probes & Structured Observability (Phase 7.3):** Independent health probes distinguish between liveness (`GET /health/liveness` — process running, no external dependencies) and readiness (`GET /health/readiness` — database connectivity verified via `SELECT 1`, returning 503 on failure without exposing database credentials or raw error details). Structured Pino logging logs correlation IDs (`x-request-id`), methods, routes, status codes, and durations, with strict redaction of API keys, GitHub tokens, cookies, authorization headers, passwords, and secrets. Full repository code dumps and full AI prompts are never logged.
 12. **Graceful Shutdown & Truthful Sandbox Kill Switch (Phase 7.3):** Clean OS signal handling (`SIGTERM`, `SIGINT`) executes a bounded 10-second shutdown: stopping incoming HTTP requests, terminating active sandbox child processes, purging ephemeral preview workspaces, and closing the PostgreSQL connection pool. The canonical `ENABLE_UNSAFE_DEV_SANDBOX` toggle (and legacy `ENABLE_SANDBOX`) defaults to disabled (`false`) across all environments. The execution subsystem is a restricted host-process model (stripped env, V8 heap clamp, path confinement, process-group SIGKILL), NOT kernel-level microVM or container isolation. When disabled, execution and preview routes are not registered.
 13. **Provider-Agnostic Containerization (Phase 7.4):** Independent multi-stage Docker images decouple building from running. The API container (`apps/api/Dockerfile`) builds on `node:20-alpine`, runs as an unprivileged user (`node`, UID 1000), executes pre-compiled TypeScript artifacts, pre-provisions scratch directories with restricted permissions (`0o700`), and embeds liveness Docker healthchecks. The Web container (`apps/web/Dockerfile`) serves compiled Vite static assets using unprivileged Nginx on port 8080 with gzip compression, asset caching, native SPA HTML5 history routing fallback, and reverse-proxies `/api/` to the backend. Docker Compose (`docker-compose.yml`) provides local full-stack simulation with `pgvector/pgvector:pg16` mapped to `127.0.0.1:5433->5432`, a persistent named volume (`archlens_pgdata`), and an explicit one-shot migration runner (`migrator`) executing before the API starts.
-14. **Synchronous Simplicity & Explicit Scaling Boundaries (Phase 7.4):** Current bounded repository workloads and expected deployment scale do not justify Redis, BullMQ, or asynchronous workers yet. Expensive operations remain synchronously bounded by explicit HTTP/request/resource limits. Background job infrastructure can be introduced later if real workload measurements justify it. Authentication, multi-tenant authorization, distributed rate limiting, and microVM isolation remain intentionally deferred until real deployment requirements justify them.
+14. **In-Process Async Queues & Explicit Scaling Boundaries:** Bounded ingestion and analysis run synchronously via REST, while AI insight generation (`ExplanationRunner`) and chunk indexing (`POST .../index`) run in bounded in-process async queues backed by persisted PostgreSQL `background_jobs` (with stale `running` job recovery on startup), requiring no external Redis or BullMQ infrastructure. Distributed task queues, multi-instance rate limiting, multi-user accounts, and microVM isolation remain intentionally deferred until deployment scale justifies them.
