@@ -1,7 +1,7 @@
 # AI Architecture
 
 > [!NOTE]
-> **Status:** Post-v1 Hardened (PRs #1–#6) — AI-Powered Repository Understanding grounded in deterministic Phase 2 facts, augmented by hybrid/semantic retrieval, multi-tier Gemini fallback (`404`-aware), circuit-breaker failover, and explicit `AI_DISABLED`/`none` gating.
+> **Status:** v2.0.0 (Shipped) — AI-Powered Repository Understanding grounded in deterministic Phase 2 facts, augmented by hybrid/semantic retrieval, multi-tier Gemini fallback (`404`-aware), circuit-breaker failover, and explicit `AI_DISABLED`/`none` gating.
 
 ---
 
@@ -58,7 +58,7 @@ AI must enhance ArchLens's comprehension, not serve as an ungrounded, hallucinat
        │
        ▼
 [ResilientFallbackProvider + CircuitBreaker]
-       ├─► GeminiAIProvider           (@google/genai, primary: gemini-3.8-flash, fallback: gemini-3.6-flash, optional tertiary, 18s budget)
+       ├─► GeminiAIProvider           (@google/genai, primary: gemini-3.8-flash, fallback: gemini-3.6-flash, optional tertiary, AI_JOB_TIMEOUT_MS (default 60s))
        ├─► OpenAICompatibleProvider   (independent fallback via AI_FALLBACK_*, verified via deterministic mock HTTP tests)
        ├─► MockAIProvider             (Deterministic, offline dynamic heuristic from AnalysisResult)
        └─► DisabledAIProvider         (AI_DISABLED=true or AI_PROVIDER=none)
