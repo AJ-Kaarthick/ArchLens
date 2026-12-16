@@ -55,3 +55,9 @@ export function loadEnv(customPath?: string): void {
 
 // Auto-load on module evaluation
 loadEnv();
+
+export {
+  AI_TIMEOUT_DEFAULTS,
+  type AITimeoutConfig,
+  getAITimeoutConfig,
+} from './ai-timeouts.js';

@@ -7,6 +7,7 @@ import {
   AIRateLimitError,
   AITemporaryUnavailableError,
 } from '../provider.interface.js';
+import { getAITimeoutConfig } from '../../../config/ai-timeouts.js';
 
 export class GeminiRateLimitError extends AIRateLimitError {
   constructor(
@@ -386,8 +387,9 @@ export class GeminiAIProvider implements IAIProvider {
       configuredThinking === undefined ? 'LOW' : configuredThinking.trim();
 
     // Bounded latency budget & exponential backoff configuration
-    this.totalBudgetMs = options.totalBudgetMs ?? 18000;
-    this.perAttemptTimeoutMs = options.perAttemptTimeoutMs ?? 6000;
+    const timeoutConfig = getAITimeoutConfig();
+    this.totalBudgetMs = options.totalBudgetMs ?? timeoutConfig.jobTimeoutMs;
+    this.perAttemptTimeoutMs = options.perAttemptTimeoutMs ?? timeoutConfig.providerTimeoutMs;
     this.maxRetries = options.maxRetries ?? 1;
     this.initialBackoffMs = options.initialBackoffMs ?? 250;
     this.maxBackoffMs = options.maxBackoffMs ?? 1500;
