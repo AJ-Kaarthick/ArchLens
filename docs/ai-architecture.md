@@ -123,7 +123,7 @@ export interface IAIProvider {
      1. **Primary Model:** `gemini-3.8-flash` (configurable via `GEMINI_MODEL`, using `GEMINI_API_KEY`).
      2. **Secondary Fallback:** `gemini-3.6-flash` (configurable via `GEMINI_FALLBACK_MODEL`). Activated when `GEMINI_FALLBACK_API_KEY` is provided **or** when `GEMINI_FALLBACK_MODEL` is explicitly configured with a model distinct from primary (reusing the primary `GEMINI_API_KEY` client).
      3. **Tertiary Fallback (Optional):** Blank/disabled by default unless `GEMINI_TERTIARY_MODEL` is explicitly configured (with `GEMINI_TERTIARY_API_KEY`, or reusing the primary key when distinct from preceding tiers).
-   - **Bounded Latency Budget:** Overall deadline budget of 18 seconds (`totalBudgetMs = 18000`) across all tiers, with 6-second per-attempt timeouts (`perAttemptTimeoutMs = 6000`).
+   - **Bounded Latency Budget:** Configurable overall deadline budget (`AI_JOB_TIMEOUT_MS`, default `60000` ms across primary + fallback tiers, clamped `5000`–`180000` with headroom `>= min(180000, providerTimeoutMs * 3)`) and per-attempt timeout (`AI_PROVIDER_TIMEOUT_MS`, default `20000` ms, clamped `1000`–`120000`).
    - **Bounded Exponential Backoff with Jitter:** Bounded retries (`maxRetries: 1` on primary and secondary fallback, `0` on tertiary) with random jitter for transient 503/5xx/429/timeout failures.
    - **404 / `model_not_found` Handling:** Classifies HTTP `404` / `NOT_FOUND` / `"is not found"` as `'model_not_found'`. Immediately skips same-tier retries for dead models (`deadModels` set) and advances to the next distinct Gemini model tier; throws `GeminiModelNotFoundError` (`status = 404`) if all attempted tiers fail with `model_not_found`.
    - **Conditional Thinking Configuration:** Defaults `GEMINI_THINKING_LEVEL` to `'LOW'` (`LOW`, `MEDIUM`, `HIGH`), and omits `thinkingConfig` entirely when set to `'OFF'`, `'NONE'` (case-insensitive), or blank.
@@ -135,7 +135,7 @@ export interface IAIProvider {
 
 2. **`OpenAICompatibleProvider` (`apps/api/src/services/ai/providers/openai-compatible.provider.ts`):**
    - Independent OpenAI-compatible `/chat/completions` provider configured via `AI_FALLBACK_BASE_URL` (default `https://api.openai.com/v1`), `AI_FALLBACK_API_KEY`, and `AI_FALLBACK_MODEL` (default `gpt-4o-mini`, with `OPENAI_*` aliases).
-   - Enforces a 10-second per-attempt timeout (`maxRetries: 1`), secret redaction, JSON schema validation, and typed 429/5xx mapping.
+   - Enforces the configurable per-attempt timeout (`AI_PROVIDER_TIMEOUT_MS`, default `20000` ms; `maxRetries: 1`), secret redaction, JSON schema validation, and typed 429/5xx mapping.
    - **Verification Note:** Cross-provider failover from Gemini to `OpenAICompatibleProvider` is verified via **deterministic local mock HTTP tests** (`independent-failover.test.ts`), not against a live independent provider.
 
 3. **`ResilientFallbackProvider` & `CircuitBreaker` (`resilient-fallback.provider.ts`, `circuit-breaker.ts`):**

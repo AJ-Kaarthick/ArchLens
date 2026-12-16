@@ -56,6 +56,43 @@ describe('Server Infrastructure & Observability', () => {
       expect(paths).toContain('secret');
       expect(paths).toContain('DATABASE_URL');
     });
+
+    it('serializes routeOptions.url without accessing deprecated req.routerPath', () => {
+      const loggerConfig = createLoggerConfig({ LOG_LEVEL: 'info' }) as any;
+      const matchedReq = {
+        id: 'req-1',
+        method: 'GET',
+        url: '/api/repositories/acme/demo/latest',
+        routeOptions: { url: '/api/repositories/:owner/:repo/latest' },
+        ip: '127.0.0.1',
+        get routerPath() {
+          throw new Error('FSTDEP017: routerPath should not be accessed');
+        },
+      };
+
+      expect(loggerConfig.serializers.req(matchedReq)).toEqual({
+        id: 'req-1',
+        method: 'GET',
+        url: '/api/repositories/acme/demo/latest',
+        path: '/api/repositories/:owner/:repo/latest',
+        remoteAddress: '127.0.0.1',
+      });
+
+      const unmatchedReq = {
+        id: 'req-2',
+        method: 'GET',
+        url: '/nonexistent',
+        ip: '127.0.0.1',
+      };
+
+      expect(loggerConfig.serializers.req(unmatchedReq)).toEqual({
+        id: 'req-2',
+        method: 'GET',
+        url: '/nonexistent',
+        path: undefined,
+        remoteAddress: '127.0.0.1',
+      });
+    });
   });
 
   describe('Graceful Shutdown', () => {

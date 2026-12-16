@@ -111,6 +111,18 @@ Categorization & Landmarks                         Tech Stack Detection         
 
 ---
 
+## Engineering Decisions & Trade-Offs
+
+| Decision | Choice & Mechanism | Trade-Off / Boundary |
+| --- | --- | --- |
+| **Zero-Clone Bounded Ingestion** | Fetches GitHub REST trees, manifests, and up to 20 prioritized non-test source files (`<= 128 KB`), pinning every read and Code Peek excerpt to a resolved 40-char `commitSha`. | Avoids multi-GB `git clone` disk exhaustion and host-side git hooks while bounding tree ingestion to 10,000 items. |
+| **Deterministic-First, AI-Enhanced** | Per-ecosystem analyzers (`node`, `python`, `go`, `rust`), static import graphs, *Start Here* guidance, and lexical/tree search run with zero AI keys (`AI_DISABLED=true` / `'none'`). | AI explanations are strictly optional enhancements—background-queued via `ExplanationRunner`, audited by `EvidenceValidator`, and cached in `ai_explanations`. |
+| **Host Sandbox Off by Default** | Execution & preview routes stay unregistered unless `ENABLE_UNSAFE_DEV_SANDBOX=yes` is explicitly opted in (`false` across all environments). | Deliberate security boundary: a stripped child-process runner lacks kernel/microVM isolation and must not execute arbitrary untrusted repository code by default. |
+| **Zero-Persistence Private PATs** | Caller PATs stay in browser `sessionStorage` (or MCP env) and flow per-request via `X-GitHub-Token`, redacted by Pino and excluded from Postgres, logs, and URLs. | Cached private snapshots require live `assertRepositoryAccess` verification and return `Cache-Control: private, no-store`, trading edge cacheability for strict tenant isolation. |
+| **Production Reliability Hardening** | Postgres-backed `background_jobs` recovery (marking stale `running` jobs `interrupted` on boot), single-flight analysis deduplication, configurable AI timeout budgets (`AI_PROVIDER_TIMEOUT_MS` / `AI_JOB_TIMEOUT_MS`), and `pgvector` HNSW with explicit fallbacks. | Keeps deployment single-DB without external Redis/BullMQ brokers, while clearly surfacing fallback engines (`relational_cosine`, `chunk_lexical`, `unindexed_tree`). |
+
+---
+
 ## Tech Stack
 
 | Layer                      | Technologies                                                                      |
@@ -205,6 +217,8 @@ The backend accepts the following optional environment variables:
 | `GEMINI_TERTIARY_API_KEY`   | Optional tertiary Gemini project API key for third-tier fallback                                                           | _None_                                                 |
 | `GEMINI_TERTIARY_MODEL`     | Optional tertiary Gemini fallback model name (blank/disabled unless explicitly configured)                                 | _Blank (disabled)_                                     |
 | `GEMINI_THINKING_LEVEL`     | Thinking level for Gemini (`LOW`, `MEDIUM`, `HIGH`), or `'OFF'`, `'NONE'`, or blank to omit `thinkingConfig`               | `LOW`                                                  |
+| `AI_PROVIDER_TIMEOUT_MS`    | Per-attempt timeout in milliseconds for AI providers (`1000`–`120000`)                                                    | `20000`                                                |
+| `AI_JOB_TIMEOUT_MS`         | Overall AI explanation deadline in milliseconds (`5000`–`180000`, auto-clamped to `>= min(180000, providerTimeoutMs * 3)`) | `60000`                                                |
 | `AI_FALLBACK_BASE_URL`      | Independent OpenAI-compatible fallback base URL (alias: `OPENAI_BASE_URL`)                                                 | `https://api.openai.com/v1`                            |
 | `AI_FALLBACK_API_KEY`       | Independent OpenAI-compatible fallback API key (alias: `OPENAI_API_KEY`)                                                   | _None_                                                 |
 | `AI_FALLBACK_MODEL`         | Independent OpenAI-compatible fallback model name (alias: `OPENAI_MODEL`)                                                  | `gpt-4o-mini`                                          |

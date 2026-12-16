@@ -96,6 +96,8 @@ The backend accepts configuration via environment variables:
 | `GEMINI_TERTIARY_API_KEY`   | Optional tertiary Gemini project API key for third-tier fallback                                                              | _None_                                                 |
 | `GEMINI_TERTIARY_MODEL`     | Optional tertiary Gemini fallback model name (blank/disabled unless explicitly configured)                                    | _Blank (disabled)_                                     |
 | `GEMINI_THINKING_LEVEL`     | Thinking level for Gemini (`LOW`, `MEDIUM`, `HIGH`), or `'OFF'`, `'NONE'`, or blank to omit `thinkingConfig`                  | `LOW`                                                  |
+| `AI_PROVIDER_TIMEOUT_MS`    | Per-attempt AI provider timeout in milliseconds (`1000`–`120000`)                                                             | `20000`                                                |
+| `AI_JOB_TIMEOUT_MS`         | Overall background AI job timeout in milliseconds (`5000`–`180000`, ensured `>= min(180000, providerTimeoutMs * 3)`)          | `60000`                                                |
 | `AI_FALLBACK_BASE_URL`      | Independent OpenAI-compatible fallback base URL (alias: `OPENAI_BASE_URL`)                                                    | `https://api.openai.com/v1`                            |
 | `AI_FALLBACK_API_KEY`       | Independent OpenAI-compatible fallback API key (alias: `OPENAI_API_KEY`)                                                      | _None_                                                 |
 | `AI_FALLBACK_MODEL`         | Independent OpenAI-compatible fallback model name (alias: `OPENAI_MODEL`)                                                     | `gpt-4o-mini`                                          |
@@ -140,9 +142,9 @@ pnpm --filter @archlens/api db:migrate
 
 The API server exposes standardized health endpoints for orchestration and monitoring:
 
-- **Liveness Probe (`GET /health/liveness`)**: Returns HTTP 200 `{ status: "ok", check: "liveness", version: "1.0.0", uptime: ... }`. Verifies that the Node process is running. Does not touch the database.
-- **Readiness Probe (`GET /health/readiness`)**: Executes `SELECT 1` via `checkDbConnection()`. Returns HTTP 200 `{ status: "ready", check: "readiness", database: "connected", version: "1.0.0" }` when reachable, or HTTP 503 `{ status: "unavailable", database: "disconnected" }` when unavailable (without exposing internal connection errors).
-- **Legacy Health Probe (`GET /health`)**: Returns HTTP 200 `{ status: "ok", version: "1.0.0" }`.
+- **Liveness Probe (`GET /health/liveness`)**: Returns HTTP 200 `{ status: "ok", check: "liveness", version: "2.0.0", uptime: ... }`. Verifies that the Node process is running. Does not touch the database.
+- **Readiness Probe (`GET /health/readiness`)**: Executes `SELECT 1` via `checkDbConnection()`. Returns HTTP 200 `{ status: "ready", check: "readiness", database: "connected", version: "2.0.0" }` when reachable, or HTTP 503 `{ status: "unavailable", database: "disconnected" }` when unavailable (without exposing internal connection errors).
+- **Legacy Health Probe (`GET /health`)**: Returns HTTP 200 `{ status: "ok", version: "2.0.0" }`.
 
 Rate limiting is disabled on all health probes.
 

@@ -88,7 +88,7 @@ export function createLoggerConfig(
           id: req.id,
           method: req.method,
           url: req.url,
-          path: req.routerPath,
+          path: req.routeOptions?.url,
           remoteAddress: req.ip,
         };
       },
