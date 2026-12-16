@@ -898,6 +898,44 @@ describe('GeminiAIProvider', () => {
         expect(warnLogs[0].errorMessage).toContain('[REDACTED]');
         expect(warnLogs[0].errorMessage).not.toContain(secretKey);
       });
+
+      it('applies default 20000ms/60000ms and env-configured AI timeouts while preserving constructor overrides', () => {
+        const origProviderTimeout = process.env.AI_PROVIDER_TIMEOUT_MS;
+        const origJobTimeout = process.env.AI_JOB_TIMEOUT_MS;
+
+        try {
+          delete process.env.AI_PROVIDER_TIMEOUT_MS;
+          delete process.env.AI_JOB_TIMEOUT_MS;
+          const defaultProvider = new GeminiAIProvider({ apiKey: 'test-key-12345' }) as any;
+          expect(defaultProvider.perAttemptTimeoutMs).toBe(20_000);
+          expect(defaultProvider.totalBudgetMs).toBe(60_000);
+
+          process.env.AI_PROVIDER_TIMEOUT_MS = '25000';
+          process.env.AI_JOB_TIMEOUT_MS = '80000';
+          const envProvider = new GeminiAIProvider({ apiKey: 'test-key-12345' }) as any;
+          expect(envProvider.perAttemptTimeoutMs).toBe(25_000);
+          expect(envProvider.totalBudgetMs).toBe(80_000);
+
+          const overrideProvider = new GeminiAIProvider({
+            apiKey: 'test-key-12345',
+            perAttemptTimeoutMs: 120,
+            totalBudgetMs: 360,
+          }) as any;
+          expect(overrideProvider.perAttemptTimeoutMs).toBe(120);
+          expect(overrideProvider.totalBudgetMs).toBe(360);
+        } finally {
+          if (origProviderTimeout === undefined) {
+            delete process.env.AI_PROVIDER_TIMEOUT_MS;
+          } else {
+            process.env.AI_PROVIDER_TIMEOUT_MS = origProviderTimeout;
+          }
+          if (origJobTimeout === undefined) {
+            delete process.env.AI_JOB_TIMEOUT_MS;
+          } else {
+            process.env.AI_JOB_TIMEOUT_MS = origJobTimeout;
+          }
+        }
+      });
     });
   });
 });

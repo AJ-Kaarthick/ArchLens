@@ -14,6 +14,7 @@ import { ContextBuilder } from './context-builder.js';
 import { EvidenceValidator } from './evidence-validator.js';
 import { RetrievalService } from '../retrieval/retrieval.service.js';
 import { explanationRunner, ExplanationRunner } from './explanation-runner.js';
+import { getAITimeoutConfig } from '../../config/ai-timeouts.js';
 
 export class RepositoryNotAnalyzedError extends Error {
   readonly status = 404;
@@ -28,12 +29,14 @@ export class AIService {
   private repoService: RepositoryService;
   private retrievalService: RetrievalService;
   private runner: ExplanationRunner;
+  private jobTimeoutMsOverride?: number;
 
   constructor(
     customProvider?: IAIProvider,
     customRepoService?: RepositoryService,
     customRetrievalService?: RetrievalService,
-    customRunner?: ExplanationRunner
+    customRunner?: ExplanationRunner,
+    jobTimeoutMs?: number
   ) {
     this.provider = customProvider || AIProviderFactory.create();
     this.repoService = customRepoService || repositoryService;
@@ -42,6 +45,7 @@ export class AIService {
       new RetrievalService(undefined, undefined, undefined, this.repoService);
     this.runner = customRunner || explanationRunner;
     this.runner.setAiService(this);
+    this.jobTimeoutMsOverride = jobTimeoutMs;
   }
 
   getRunner(): ExplanationRunner {
@@ -65,7 +69,8 @@ export class AIService {
     const cleanOwner = owner.trim();
     const cleanRepo = repo.trim().replace(/\.git$/, '');
     const cleanTarget = target ? target.trim() : null;
-    const overallDeadline = Date.now() + 18000;
+    const budgetMs = this.jobTimeoutMsOverride ?? getAITimeoutConfig().jobTimeoutMs;
+    const overallDeadline = Date.now() + budgetMs;
 
     const latestRecord = await this.repoService.getLatestAnalysisWithRecord(cleanOwner, cleanRepo, {
       githubToken,

@@ -12,6 +12,7 @@ import {
   postgresBackgroundJobStore,
   type BackgroundJobStore,
 } from '../jobs/background-job.service.js';
+import { getAITimeoutConfig } from '../../config/ai-timeouts.js';
 
 export function calculateBackoffMs(attemptCount: number): number {
   if (attemptCount <= 1) return 60_000;       // 1 min
@@ -38,22 +39,26 @@ export class ExplanationRunner {
   private queue: ExplanationJob[] = [];
   private activeJobs = new Map<string, ExplanationJob>();
   private concurrencyLimit: number;
-  private jobTimeoutMs: number;
+  private jobTimeoutMsOverride?: number;
   private aiService: AIService | null = null;
   private jobStore?: BackgroundJobStore;
 
   constructor(
     concurrencyLimit = 2,
     aiService?: AIService,
-    jobTimeoutMs = 18_000,
+    jobTimeoutMs?: number,
     jobStore?: BackgroundJobStore
   ) {
     this.concurrencyLimit = concurrencyLimit;
-    this.jobTimeoutMs = jobTimeoutMs;
+    this.jobTimeoutMsOverride = jobTimeoutMs;
     this.jobStore = jobStore;
     if (aiService) {
       this.aiService = aiService;
     }
+  }
+
+  private resolveJobTimeoutMs(): number {
+    return this.jobTimeoutMsOverride ?? getAITimeoutConfig().jobTimeoutMs;
   }
 
   setJobStore(jobStore: BackgroundJobStore): void {
@@ -151,15 +156,16 @@ export class ExplanationRunner {
           throw new Error('AIService not attached to ExplanationRunner.');
         }
 
-        if (this.jobTimeoutMs > 0) {
+        const activeJobTimeoutMs = this.resolveJobTimeoutMs();
+        if (activeJobTimeoutMs > 0) {
           timeoutId = setTimeout(() => {
             isTimedOut = true;
             job.abortController.abort(
               new Error(
-                `Explanation generation exceeded bounded deadline of ${this.jobTimeoutMs / 1000}s.`
+                `Explanation generation exceeded bounded deadline of ${activeJobTimeoutMs / 1000}s.`
               )
             );
-          }, this.jobTimeoutMs);
+          }, activeJobTimeoutMs);
           if (typeof timeoutId.unref === 'function') timeoutId.unref();
         }
 
@@ -373,6 +379,6 @@ export class ExplanationRunner {
 export const explanationRunner = new ExplanationRunner(
   2,
   undefined,
-  18_000,
+  undefined,
   postgresBackgroundJobStore
 );

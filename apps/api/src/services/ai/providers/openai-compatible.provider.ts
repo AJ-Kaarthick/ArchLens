@@ -8,6 +8,7 @@ import {
   type ProviderLogger,
 } from '../provider.interface.js';
 import { sanitizeErrorMessage } from '../sanitize-error.js';
+import { getAITimeoutConfig } from '../../../config/ai-timeouts.js';
 
 export interface OpenAICompatibleProviderOptions {
   apiKey?: string;
@@ -63,7 +64,8 @@ export class OpenAICompatibleProvider implements IAIProvider {
       process.env.OPENAI_MODEL ||
       'gpt-4o-mini';
 
-    this.perAttemptTimeoutMs = options.perAttemptTimeoutMs ?? 10_000;
+    this.perAttemptTimeoutMs =
+      options.perAttemptTimeoutMs ?? getAITimeoutConfig().providerTimeoutMs;
     this.maxRetries = options.maxRetries ?? 1;
     this.initialBackoffMs = options.initialBackoffMs ?? 250;
     this.maxBackoffMs = options.maxBackoffMs ?? 1500;
