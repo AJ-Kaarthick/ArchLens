@@ -14,6 +14,30 @@ ArchLens features a fully functional, deterministic repository analysis engine (
 
 ---
 
+## Showcase
+
+### 1. Interactive Architecture Map
+Layered deterministic dependency graph with node inspector and module import hotspots.
+
+![Interactive Architecture Map](docs/screenshots/architecture-map.png)
+
+### 2. Commit-Pinned Code Peek
+Syntax-highlighted, evidence-backed source inspection pinned to the analyzed commit SHA.
+
+![Commit-Pinned Code Peek](docs/screenshots/code-peek.png)
+
+### 3. Commit-to-Commit Architecture Diff
+Deterministic file, size, workspace, and static import-edge deltas across stored snapshots.
+
+![Commit-to-Commit Architecture Diff](docs/screenshots/commit-diff.png)
+
+### 4. Grounded AI Insights
+PostgreSQL-cached architectural summaries backed by verified repository evidence.
+
+![Grounded AI Insights](docs/screenshots/ai-insights.png)
+
+---
+
 ## The Problem ArchLens Solves
 
 Gaining a quick, accurate mental model of a new or unfamiliar repository is traditionally painful:
